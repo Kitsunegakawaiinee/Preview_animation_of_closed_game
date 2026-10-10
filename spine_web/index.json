@@ -1,0 +1,1674 @@
+﻿{
+    "184":  {
+                "atlas":  "mo184.atlas",
+                "folder":  "moetan_184",
+                "id":  184,
+                "textures":  [
+                                 "mo184.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "121":  {
+                "atlas":  "UFOGirl.atlas",
+                "folder":  "moetan_121",
+                "id":  121,
+                "textures":  [
+                                 "UFOGirl.png",
+                                 "UFOGirl2.png",
+                                 "UFOGirl3.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "117":  {
+                "atlas":  "RibbitGirl.atlas",
+                "folder":  "moetan_117",
+                "id":  117,
+                "textures":  [
+                                 "RibbitGirl.png",
+                                 "RibbitGirl2.png",
+                                 "RibbitGirl3.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "247":  {
+                "atlas":  "mo247.atlas",
+                "folder":  "moetan_247",
+                "id":  247,
+                "textures":  [
+                                 "mo247.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "5":  {
+              "atlas":  "BatGirl_A.atlas",
+              "folder":  "moetan_005",
+              "id":  5,
+              "textures":  [
+                               "BatGirl_A.png"
+                           ],
+              "skeleton":  "skeleton.json"
+          },
+    "156":  {
+                "atlas":  "mo156.atlas",
+                "folder":  "moetan_156",
+                "id":  156,
+                "textures":  [
+                                 "mo156.png",
+                                 "mo1562.png",
+                                 "mo1563.png",
+                                 "mo1564.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "226":  {
+                "atlas":  "PastaaiGirl.atlas",
+                "folder":  "moetan_226",
+                "id":  226,
+                "textures":  [
+                                 "PastaaiGirl.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "146":  {
+                "atlas":  "mo146.atlas",
+                "folder":  "moetan_146",
+                "id":  146,
+                "textures":  [
+                                 "mo146.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "210":  {
+                "atlas":  "mo210.atlas",
+                "folder":  "moetan_210",
+                "id":  210,
+                "textures":  [
+                                 "mo210.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "169":  {
+                "atlas":  "mo169.atlas",
+                "folder":  "moetan_169",
+                "id":  169,
+                "textures":  [
+                                 "mo169.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "240":  {
+                "atlas":  "Mo240_Undine.atlas",
+                "folder":  "moetan_240",
+                "id":  240,
+                "textures":  [
+                                 "Mo240_Undine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "252":  {
+                "atlas":  "mo252.atlas",
+                "folder":  "moetan_252",
+                "id":  252,
+                "textures":  [
+                                 "mo252.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "159":  {
+                "atlas":  "mo159.atlas",
+                "folder":  "moetan_159",
+                "id":  159,
+                "textures":  [
+                                 "mo159.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "196":  {
+                "atlas":  "mo196.atlas",
+                "folder":  "moetan_196",
+                "id":  196,
+                "textures":  [
+                                 "mo196.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "132":  {
+                "atlas":  "Janus_Spine.atlas",
+                "folder":  "moetan_132",
+                "id":  132,
+                "textures":  [
+                                 "Janus_Spine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "207":  {
+                "atlas":  "mo207.atlas",
+                "folder":  "moetan_207",
+                "id":  207,
+                "textures":  [
+                                 "mo207.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "257":  {
+                "atlas":  "mo257.atlas",
+                "folder":  "moetan_257",
+                "id":  257,
+                "textures":  [
+                                 "mo257.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "232":  {
+                "atlas":  "mo232_Spine.atlas",
+                "folder":  "moetan_232",
+                "id":  232,
+                "textures":  [
+                                 "mo232_Spine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "144":  {
+                "atlas":  "mo144.atlas",
+                "folder":  "moetan_144",
+                "id":  144,
+                "textures":  [
+                                 "mo144.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "13":  {
+               "atlas":  "SnakeGirl.atlas",
+               "folder":  "moetan_013",
+               "id":  13,
+               "textures":  [
+                                "SnakeGirl.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "183":  {
+                "atlas":  "mo183.atlas",
+                "folder":  "moetan_183",
+                "id":  183,
+                "textures":  [
+                                 "mo183.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "14":  {
+               "atlas":  "BlueFireGirl.atlas",
+               "folder":  "moetan_014",
+               "id":  14,
+               "textures":  [
+                                "BlueFireGirl.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "192":  {
+                "atlas":  "mo192.atlas",
+                "folder":  "moetan_192",
+                "id":  192,
+                "textures":  [
+                                 "mo192.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "261":  {
+                "atlas":  "mo261.atlas",
+                "folder":  "moetan_261",
+                "id":  261,
+                "textures":  [
+                                 "mo261.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "179":  {
+                "atlas":  "mo179.atlas",
+                "folder":  "moetan_179",
+                "id":  179,
+                "textures":  [
+                                 "mo179.png",
+                                 "mo1792.png",
+                                 "mo1793.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "194":  {
+                "atlas":  "mo194.atlas",
+                "folder":  "moetan_194",
+                "id":  194,
+                "textures":  [
+                                 "mo194.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "125":  {
+                "atlas":  "BehemothGirl.atlas",
+                "folder":  "moetan_125",
+                "id":  125,
+                "textures":  [
+                                 "BehemothGirl.png",
+                                 "BehemothGirl2.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "258":  {
+                "atlas":  "mo258.atlas",
+                "folder":  "moetan_258",
+                "id":  258,
+                "textures":  [
+                                 "mo258.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "201":  {
+                "atlas":  "Crow_Girl.atlas",
+                "folder":  "moetan_201",
+                "id":  201,
+                "textures":  [
+                                 "Crow_Girl.png",
+                                 "Crow_Girl2.png",
+                                 "Crow_Girl3.png",
+                                 "Crow_Girl4.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "3":  {
+              "atlas":  "CowGirl.atlas",
+              "folder":  "moetan_003",
+              "id":  3,
+              "textures":  [
+                               "CowGirl.png"
+                           ],
+              "skeleton":  "skeleton.json"
+          },
+    "301":  {
+                "atlas":  "mo301.atlas",
+                "folder":  "moetan_301",
+                "id":  301,
+                "textures":  [
+                                 "mo301.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "181":  {
+                "atlas":  "mo181.atlas",
+                "folder":  "moetan_181",
+                "id":  181,
+                "textures":  [
+                                 "mo181.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "101":  {
+                "atlas":  "mo101_clean_1000px.atlas",
+                "folder":  "moetan_101",
+                "id":  101,
+                "textures":  [
+                                 "mo101_clean_1000px.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "21":  {
+               "atlas":  "CatGirl_Uniform.atlas",
+               "folder":  "moetan_021",
+               "id":  21,
+               "textures":  [
+                                "CatGirl_Uniform.png",
+                                "CatGirl_Uniform2.png",
+                                "CatGirl_Uniform3.png",
+                                "CatGirl_Uniform4.png",
+                                "CatGirl_Uniform5.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "251":  {
+                "atlas":  "mo251.atlas",
+                "folder":  "moetan_251",
+                "id":  251,
+                "textures":  [
+                                 "mo251.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "239":  {
+                "atlas":  "mo239.atlas",
+                "folder":  "moetan_239",
+                "id":  239,
+                "textures":  [
+                                 "mo239.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "203":  {
+                "atlas":  "mo203.atlas",
+                "folder":  "moetan_203",
+                "id":  203,
+                "textures":  [
+                                 "mo203.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "163":  {
+                "atlas":  "mo163.atlas",
+                "folder":  "moetan_163",
+                "id":  163,
+                "textures":  [
+                                 "mo163.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "147":  {
+                "atlas":  "mo147.atlas",
+                "folder":  "moetan_147",
+                "id":  147,
+                "textures":  [
+                                 "mo147.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "145":  {
+                "atlas":  "mo145.atlas",
+                "folder":  "moetan_145",
+                "id":  145,
+                "textures":  [
+                                 "mo145.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "214":  {
+                "atlas":  "Ogra_Girl.atlas",
+                "folder":  "moetan_214",
+                "id":  214,
+                "textures":  [
+                                 "Ogra_Girl.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "162":  {
+                "atlas":  "mo162.atlas",
+                "folder":  "moetan_162",
+                "id":  162,
+                "textures":  [
+                                 "mo162.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "173":  {
+                "atlas":  "mo173.atlas",
+                "folder":  "moetan_173",
+                "id":  173,
+                "textures":  [
+                                 "mo173.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "189":  {
+                "atlas":  "mo189.atlas",
+                "folder":  "moetan_189",
+                "id":  189,
+                "textures":  [
+                                 "mo189.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "253":  {
+                "atlas":  "mo253.atlas",
+                "folder":  "moetan_253",
+                "id":  253,
+                "textures":  [
+                                 "mo253.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "133":  {
+                "atlas":  "Venus_Girl.atlas",
+                "folder":  "moetan_133",
+                "id":  133,
+                "textures":  [
+                                 "Venus_Girl.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "8":  {
+              "atlas":  "Golem.atlas",
+              "folder":  "moetan_008",
+              "id":  8,
+              "textures":  [
+                               "Golem.png"
+                           ],
+              "skeleton":  "skeleton.json"
+          },
+    "172":  {
+                "atlas":  "mo172.atlas",
+                "folder":  "moetan_172",
+                "id":  172,
+                "textures":  [
+                                 "mo172.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "225":  {
+                "atlas":  "Sheep_Girl.atlas",
+                "folder":  "moetan_225",
+                "id":  225,
+                "textures":  [
+                                 "Sheep_Girl.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "241":  {
+                "atlas":  "mo241.atlas",
+                "folder":  "moetan_241",
+                "id":  241,
+                "textures":  [
+                                 "mo241.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "2":  {
+              "atlas":  "bee.atlas",
+              "folder":  "moetan_002",
+              "id":  2,
+              "textures":  [
+                               "bee.png"
+                           ],
+              "skeleton":  "skeleton.json"
+          },
+    "168":  {
+                "atlas":  "mo168.atlas",
+                "folder":  "moetan_168",
+                "id":  168,
+                "textures":  [
+                                 "mo168.png",
+                                 "mo1682.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "205":  {
+                "atlas":  "mo205.atlas",
+                "folder":  "moetan_205",
+                "id":  205,
+                "textures":  [
+                                 "mo205.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "193":  {
+                "atlas":  "mo193.atlas",
+                "folder":  "moetan_193",
+                "id":  193,
+                "textures":  [
+                                 "mo193.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "17":  {
+               "atlas":  "Bird_Spine.atlas",
+               "folder":  "moetan_017",
+               "id":  17,
+               "textures":  [
+                                "Bird_Spine.png",
+                                "Bird_Spine2.png",
+                                "Bird_Spine3.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "265":  {
+                "atlas":  "mo265.atlas",
+                "folder":  "moetan_265",
+                "id":  265,
+                "textures":  [
+                                 "mo265.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "139":  {
+                "atlas":  "mo139.atlas",
+                "folder":  "moetan_139",
+                "id":  139,
+                "textures":  [
+                                 "mo139.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "195":  {
+                "atlas":  "mo195.atlas",
+                "folder":  "moetan_195",
+                "id":  195,
+                "textures":  [
+                                 "mo195.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "177":  {
+                "atlas":  "mo177.atlas",
+                "folder":  "moetan_177",
+                "id":  177,
+                "textures":  [
+                                 "mo177.png",
+                                 "mo1772.png",
+                                 "mo1773.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "260":  {
+                "atlas":  "mo260.atlas",
+                "folder":  "moetan_260",
+                "id":  260,
+                "textures":  [
+                                 "mo260.png",
+                                 "mo2602.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "190":  {
+                "atlas":  "mo190.atlas",
+                "folder":  "moetan_190",
+                "id":  190,
+                "textures":  [
+                                 "mo190.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "130":  {
+                "atlas":  "GargoyleGirl.atlas",
+                "folder":  "moetan_130",
+                "id":  130,
+                "textures":  [
+                                 "GargoyleGirl.png",
+                                 "GargoyleGirl2.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "215":  {
+                "atlas":  "mo215.atlas",
+                "folder":  "moetan_215",
+                "id":  215,
+                "textures":  [
+                                 "mo215.png",
+                                 "mo2152.png",
+                                 "mo2153.png",
+                                 "mo2154.png",
+                                 "mo2155.png",
+                                 "mo2156.png",
+                                 "mo2157.png",
+                                 "mo2158.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "157":  {
+                "atlas":  "mo157.atlas",
+                "folder":  "moetan_157",
+                "id":  157,
+                "textures":  [
+                                 "mo157.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "191":  {
+                "atlas":  "mo191.atlas",
+                "folder":  "moetan_191",
+                "id":  191,
+                "textures":  [
+                                 "mo191.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "152":  {
+                "atlas":  "mo_152.atlas",
+                "folder":  "moetan_152",
+                "id":  152,
+                "textures":  [
+                                 "mo_152.png",
+                                 "mo_1522.png",
+                                 "mo_1523.png",
+                                 "mo_1524.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "178":  {
+                "atlas":  "mo178.atlas",
+                "folder":  "moetan_178",
+                "id":  178,
+                "textures":  [
+                                 "mo178.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "170":  {
+                "atlas":  "mo170.atlas",
+                "folder":  "moetan_170",
+                "id":  170,
+                "textures":  [
+                                 "mo170.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "126":  {
+                "atlas":  "CrowGirl.atlas",
+                "folder":  "moetan_126",
+                "id":  126,
+                "textures":  [
+                                 "CrowGirl.png",
+                                 "CrowGirl2.png",
+                                 "CrowGirl3.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "238":  {
+                "atlas":  "mo238.atlas",
+                "folder":  "moetan_238",
+                "id":  238,
+                "textures":  [
+                                 "mo238.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "202":  {
+                "atlas":  "Mo202.atlas",
+                "folder":  "moetan_202",
+                "id":  202,
+                "textures":  [
+                                 "Mo202.png",
+                                 "Mo2022.png",
+                                 "Mo2023.png",
+                                 "Mo2024.png",
+                                 "Mo2025.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "197":  {
+                "atlas":  "mo197.atlas",
+                "folder":  "moetan_197",
+                "id":  197,
+                "textures":  [
+                                 "mo197.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "158":  {
+                "atlas":  "mo158.atlas",
+                "folder":  "moetan_158",
+                "id":  158,
+                "textures":  [
+                                 "mo158.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "223":  {
+                "atlas":  "HealAngel.atlas",
+                "folder":  "moetan_223",
+                "id":  223,
+                "textures":  [
+                                 "HealAngel.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "155":  {
+                "atlas":  "mo155.atlas",
+                "folder":  "moetan_155",
+                "id":  155,
+                "textures":  [
+                                 "mo155.png",
+                                 "mo1552.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "230":  {
+                "atlas":  "mo230_spine.atlas",
+                "folder":  "moetan_230",
+                "id":  230,
+                "textures":  [
+                                 "mo230_spine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "254":  {
+                "atlas":  "mo254.atlas",
+                "folder":  "moetan_254",
+                "id":  254,
+                "textures":  [
+                                 "mo254.png",
+                                 "mo2542.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "188":  {
+                "atlas":  "mo188.atlas",
+                "folder":  "moetan_188",
+                "id":  188,
+                "textures":  [
+                                 "mo188.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "199":  {
+                "atlas":  "mo199.atlas",
+                "folder":  "moetan_199",
+                "id":  199,
+                "textures":  [
+                                 "mo199.png",
+                                 "mo1992.png",
+                                 "mo1993.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "264":  {
+                "atlas":  "mo264.atlas",
+                "folder":  "moetan_264",
+                "id":  264,
+                "textures":  [
+                                 "mo264.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "243":  {
+                "atlas":  "mo243.atlas",
+                "folder":  "moetan_243",
+                "id":  243,
+                "textures":  [
+                                 "mo243.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "9":  {
+              "atlas":  "09_O_spine.atlas",
+              "folder":  "moetan_009",
+              "id":  9,
+              "textures":  [
+                               "09_O_spine.png"
+                           ],
+              "skeleton":  "skeleton.json"
+          },
+    "134":  {
+                "atlas":  "mo134_spine.atlas",
+                "folder":  "moetan_134",
+                "id":  134,
+                "textures":  [
+                                 "mo134_spine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "255":  {
+                "atlas":  "mo255.atlas",
+                "folder":  "moetan_255",
+                "id":  255,
+                "textures":  [
+                                 "mo255.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "249":  {
+                "atlas":  "mo249.atlas",
+                "folder":  "moetan_249",
+                "id":  249,
+                "textures":  [
+                                 "mo249.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "221":  {
+                "atlas":  "LadyMoonLunam.atlas",
+                "folder":  "moetan_221",
+                "id":  221,
+                "textures":  [
+                                 "LadyMoonLunam.png",
+                                 "LadyMoonLunam2.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "142":  {
+                "atlas":  "mo142_spine.atlas",
+                "folder":  "moetan_142",
+                "id":  142,
+                "textures":  [
+                                 "mo142_spine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "304":  {
+                "atlas":  "mo304.atlas",
+                "folder":  "moetan_304",
+                "id":  304,
+                "textures":  [
+                                 "mo304.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "171":  {
+                "atlas":  "mo171.atlas",
+                "folder":  "moetan_171",
+                "id":  171,
+                "textures":  [
+                                 "mo171.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "12":  {
+               "atlas":  "DollGirl.atlas",
+               "folder":  "moetan_012",
+               "id":  12,
+               "textures":  [
+                                "DollGirl.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "119":  {
+                "atlas":  "Tapio.atlas",
+                "folder":  "moetan_119",
+                "id":  119,
+                "textures":  [
+                                 "Tapio.png",
+                                 "Tapio2.png",
+                                 "Tapio3.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "160":  {
+                "atlas":  "mo160.atlas",
+                "folder":  "moetan_160",
+                "id":  160,
+                "textures":  [
+                                 "mo160.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "228":  {
+                "atlas":  "mo132_spine.atlas",
+                "folder":  "moetan_228",
+                "id":  228,
+                "textures":  [
+                                 "mo132_spine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "1":  {
+              "atlas":  "wan_lv1.atlas",
+              "folder":  "moetan_001",
+              "id":  1,
+              "textures":  [
+                               "wan_lv1.png",
+                               "wan_lv12.png",
+                               "wan_lv13.png"
+                           ],
+              "skeleton":  "skeleton.json"
+          },
+    "204":  {
+                "atlas":  "mo204.atlas",
+                "folder":  "moetan_204",
+                "id":  204,
+                "textures":  [
+                                 "mo204.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "122":  {
+                "atlas":  "WhiteWhaleGirl.atlas",
+                "folder":  "moetan_122",
+                "id":  122,
+                "textures":  [
+                                 "WhiteWhaleGirl.png",
+                                 "WhiteWhaleGirl2.png",
+                                 "WhiteWhaleGirl3.png",
+                                 "WhiteWhaleGirl4.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "303":  {
+                "atlas":  "mo303.atlas",
+                "folder":  "moetan_303",
+                "id":  303,
+                "textures":  [
+                                 "mo303.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "211":  {
+                "atlas":  "mo211.atlas",
+                "folder":  "moetan_211",
+                "id":  211,
+                "textures":  [
+                                 "mo211.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "167":  {
+                "atlas":  "mo167.atlas",
+                "folder":  "moetan_167",
+                "id":  167,
+                "textures":  [
+                                 "mo167.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "185":  {
+                "atlas":  "mo185.atlas",
+                "folder":  "moetan_185",
+                "id":  185,
+                "textures":  [
+                                 "mo185.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "217":  {
+                "atlas":  "mo217.atlas",
+                "folder":  "moetan_217",
+                "id":  217,
+                "textures":  [
+                                 "mo217.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "198":  {
+                "atlas":  "mo198.atlas",
+                "folder":  "moetan_198",
+                "id":  198,
+                "textures":  [
+                                 "mo198.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "129":  {
+                "atlas":  "Quetzalcoatl.atlas",
+                "folder":  "moetan_129",
+                "id":  129,
+                "textures":  [
+                                 "Quetzalcoatl.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "123":  {
+                "atlas":  "BaphometGirl.atlas",
+                "folder":  "moetan_123",
+                "id":  123,
+                "textures":  [
+                                 "BaphometGirl.png",
+                                 "BaphometGirl2.png",
+                                 "BaphometGirl3.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "242":  {
+                "atlas":  "mo242.atlas",
+                "folder":  "moetan_242",
+                "id":  242,
+                "textures":  [
+                                 "mo242.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "250":  {
+                "atlas":  "mo250.atlas",
+                "folder":  "moetan_250",
+                "id":  250,
+                "textures":  [
+                                 "mo250.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "149":  {
+                "atlas":  "mo_149.atlas",
+                "folder":  "moetan_149",
+                "id":  149,
+                "textures":  [
+                                 "mo_149.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "216":  {
+                "atlas":  "mo_216.atlas",
+                "folder":  "moetan_216",
+                "id":  216,
+                "textures":  [
+                                 "mo_216.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "143":  {
+                "atlas":  "mo143.atlas",
+                "folder":  "moetan_143",
+                "id":  143,
+                "textures":  [
+                                 "mo143.png",
+                                 "mo1432.png",
+                                 "mo1433.png",
+                                 "mo1434.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "154":  {
+                "atlas":  "mo154.atlas",
+                "folder":  "moetan_154",
+                "id":  154,
+                "textures":  [
+                                 "mo154.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "213":  {
+                "atlas":  "mo213.atlas",
+                "folder":  "moetan_213",
+                "id":  213,
+                "textures":  [
+                                 "mo213.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "302":  {
+                "atlas":  "mo302.atlas",
+                "folder":  "moetan_302",
+                "id":  302,
+                "textures":  [
+                                 "mo302.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "182":  {
+                "atlas":  "mo182.atlas",
+                "folder":  "moetan_182",
+                "id":  182,
+                "textures":  [
+                                 "mo182.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "118":  {
+                "atlas":  "SphinxGirl.atlas",
+                "folder":  "moetan_118",
+                "id":  118,
+                "textures":  [
+                                 "SphinxGirl.png",
+                                 "SphinxGirl2.png",
+                                 "SphinxGirl3.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "18":  {
+               "atlas":  "MomenGirl.atlas",
+               "folder":  "moetan_018",
+               "id":  18,
+               "textures":  [
+                                "MomenGirl.png",
+                                "MomenGirl2.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "256":  {
+                "atlas":  "mo256.atlas",
+                "folder":  "moetan_256",
+                "id":  256,
+                "textures":  [
+                                 "mo256.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "135":  {
+                "atlas":  "Mo135.atlas",
+                "folder":  "moetan_135",
+                "id":  135,
+                "textures":  [
+                                 "Mo135.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "150":  {
+                "atlas":  "mo150.atlas",
+                "folder":  "moetan_150",
+                "id":  150,
+                "textures":  [
+                                 "mo150.png",
+                                 "mo15010.png",
+                                 "mo1502.png",
+                                 "mo1503.png",
+                                 "mo1504.png",
+                                 "mo1505.png",
+                                 "mo1506.png",
+                                 "mo1507.png",
+                                 "mo1508.png",
+                                 "mo1509.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "237":  {
+                "atlas":  "mo_237.atlas",
+                "folder":  "moetan_237",
+                "id":  237,
+                "textures":  [
+                                 "mo_237.png",
+                                 "mo_2372.png",
+                                 "mo_2373.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "141":  {
+                "atlas":  "mo141.atlas",
+                "folder":  "moetan_141",
+                "id":  141,
+                "textures":  [
+                                 "mo141.png",
+                                 "mo1412.png",
+                                 "mo1413.png",
+                                 "mo1414.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "164":  {
+                "atlas":  "mo164.atlas",
+                "folder":  "moetan_164",
+                "id":  164,
+                "textures":  [
+                                 "mo164.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "11":  {
+               "atlas":  "MouseGirl.atlas",
+               "folder":  "moetan_011",
+               "id":  11,
+               "textures":  [
+                                "MouseGirl.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "175":  {
+                "atlas":  "mo175.atlas",
+                "folder":  "moetan_175",
+                "id":  175,
+                "textures":  [
+                                 "mo175.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "16":  {
+               "atlas":  "birl girl.atlas",
+               "folder":  "moetan_016",
+               "id":  16,
+               "textures":  [
+                                "birl girl.png",
+                                "birl girl2.png",
+                                "birl girl3.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "263":  {
+                "atlas":  "mo263.atlas",
+                "folder":  "moetan_263",
+                "id":  263,
+                "textures":  [
+                                 "mo263.png",
+                                 "mo2632.png",
+                                 "mo2633.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "187":  {
+                "atlas":  "mo187.atlas",
+                "folder":  "moetan_187",
+                "id":  187,
+                "textures":  [
+                                 "mo187.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "137":  {
+                "atlas":  "mo137_Backup.atlas",
+                "folder":  "moetan_137",
+                "id":  137,
+                "textures":  [
+                                 "mo137_Backup.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "208":  {
+                "atlas":  "mo208.atlas",
+                "folder":  "moetan_208",
+                "id":  208,
+                "textures":  [
+                                 "mo208.png",
+                                 "mo2082.png",
+                                 "mo2083.png",
+                                 "mo2084.png",
+                                 "mo2085.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "224":  {
+                "atlas":  "EyesGirl.atlas",
+                "folder":  "moetan_224",
+                "id":  224,
+                "textures":  [
+                                 "EyesGirl.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "235":  {
+                "atlas":  "mo235.atlas",
+                "folder":  "moetan_235",
+                "id":  235,
+                "textures":  [
+                                 "mo235.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "6":  {
+              "atlas":  "FoxGirl.atlas",
+              "folder":  "moetan_006",
+              "id":  6,
+              "textures":  [
+                               "FoxGirl.png"
+                           ],
+              "skeleton":  "skeleton.json"
+          },
+    "20":  {
+               "atlas":  "TofuGirl.atlas",
+               "folder":  "moetan_020",
+               "id":  20,
+               "textures":  [
+                                "TofuGirl.png",
+                                "TofuGirl2.png",
+                                "TofuGirl3.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "166":  {
+                "atlas":  "mo166.atlas",
+                "folder":  "moetan_166",
+                "id":  166,
+                "textures":  [
+                                 "mo166.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "209":  {
+                "atlas":  "mo209.atlas",
+                "folder":  "moetan_209",
+                "id":  209,
+                "textures":  [
+                                 "mo209.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "248":  {
+                "atlas":  "mo248.atlas",
+                "folder":  "moetan_248",
+                "id":  248,
+                "textures":  [
+                                 "mo248.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "128":  {
+                "atlas":  "DragonQueen.atlas",
+                "folder":  "moetan_128",
+                "id":  128,
+                "textures":  [
+                                 "DragonQueen.png",
+                                 "DragonQueen2.png",
+                                 "DragonQueen3.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "246":  {
+                "atlas":  "mo246.atlas",
+                "folder":  "moetan_246",
+                "id":  246,
+                "textures":  [
+                                 "mo246.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "219":  {
+                "atlas":  "mo219.atlas",
+                "folder":  "moetan_219",
+                "id":  219,
+                "textures":  [
+                                 "mo219.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "180":  {
+                "atlas":  "mo180.atlas",
+                "folder":  "moetan_180",
+                "id":  180,
+                "textures":  [
+                                 "mo180.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "4":  {
+              "atlas":  "UnicornGirl.atlas",
+              "folder":  "moetan_004",
+              "id":  4,
+              "textures":  [
+                               "UnicornGirl.png"
+                           ],
+              "skeleton":  "skeleton.json"
+          },
+    "120":  {
+                "atlas":  "Siren.atlas",
+                "folder":  "moetan_120",
+                "id":  120,
+                "textures":  [
+                                 "Siren.png",
+                                 "Siren2.png",
+                                 "Siren3.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "212":  {
+                "atlas":  "mo212.atlas",
+                "folder":  "moetan_212",
+                "id":  212,
+                "textures":  [
+                                 "mo212.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "153":  {
+                "atlas":  "mo153.atlas",
+                "folder":  "moetan_153",
+                "id":  153,
+                "textures":  [
+                                 "mo153.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "174":  {
+                "atlas":  "mo174.atlas",
+                "folder":  "moetan_174",
+                "id":  174,
+                "textures":  [
+                                 "mo174.png",
+                                 "mo1742.png",
+                                 "mo1743.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "106":  {
+                "atlas":  "mo_106.atlas",
+                "folder":  "moetan_106",
+                "id":  106,
+                "textures":  [
+                                 "mo_106.png",
+                                 "mo_1062.png",
+                                 "mo_1063.png",
+                                 "mo_1064.png",
+                                 "mo_1065.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "165":  {
+                "atlas":  "mo165.atlas",
+                "folder":  "moetan_165",
+                "id":  165,
+                "textures":  [
+                                 "mo165.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "262":  {
+                "atlas":  "mo262.atlas",
+                "folder":  "moetan_262",
+                "id":  262,
+                "textures":  [
+                                 "mo262.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "102":  {
+                "atlas":  "mo102.atlas",
+                "folder":  "moetan_102",
+                "id":  102,
+                "textures":  [
+                                 "mo102.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "136":  {
+                "atlas":  "Uroboros_Girl.atlas",
+                "folder":  "moetan_136",
+                "id":  136,
+                "textures":  [
+                                 "Uroboros_Girl.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "206":  {
+                "atlas":  "mo206.atlas",
+                "folder":  "moetan_206",
+                "id":  206,
+                "textures":  [
+                                 "mo206.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "131":  {
+                "atlas":  "BirdGirl.atlas",
+                "folder":  "moetan_131",
+                "id":  131,
+                "textures":  [
+                                 "BirdGirl.png",
+                                 "BirdGirl2.png",
+                                 "BirdGirl3.png",
+                                 "BirdGirl4.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "22":  {
+               "atlas":  "Dog_Uniform.atlas",
+               "folder":  "moetan_022",
+               "id":  22,
+               "textures":  [
+                                "Dog_Uniform.png",
+                                "Dog_Uniform2.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "229":  {
+                "atlas":  "Mo134_spine.atlas",
+                "folder":  "moetan_229",
+                "id":  229,
+                "textures":  [
+                                 "Mo134_spine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "236":  {
+                "atlas":  "mo236_Spine.atlas",
+                "folder":  "moetan_236",
+                "id":  236,
+                "textures":  [
+                                 "mo236_Spine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "244":  {
+                "atlas":  "mo_244.atlas",
+                "folder":  "moetan_244",
+                "id":  244,
+                "textures":  [
+                                 "mo_244.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "233":  {
+                "atlas":  "mo233_Spine.atlas",
+                "folder":  "moetan_233",
+                "id":  233,
+                "textures":  [
+                                 "mo233_Spine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "151":  {
+                "atlas":  "mo151.atlas",
+                "folder":  "moetan_151",
+                "id":  151,
+                "textures":  [
+                                 "mo151.png",
+                                 "mo1512.png",
+                                 "mo1513.png",
+                                 "mo1514.png",
+                                 "mo1515.png",
+                                 "mo1516.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "231":  {
+                "atlas":  "erica.atlas",
+                "folder":  "moetan_231",
+                "id":  231,
+                "textures":  [
+                                 "erica.png",
+                                 "erica2.png",
+                                 "erica3.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "176":  {
+                "atlas":  "mo176.atlas",
+                "folder":  "moetan_176",
+                "id":  176,
+                "textures":  [
+                                 "mo176.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "15":  {
+               "atlas":  "OctopusGirl.atlas",
+               "folder":  "moetan_015",
+               "id":  15,
+               "textures":  [
+                                "OctopusGirl.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "140":  {
+                "atlas":  "mo_140.atlas",
+                "folder":  "moetan_140",
+                "id":  140,
+                "textures":  [
+                                 "mo_140.png",
+                                 "mo_1402.png",
+                                 "mo_1403.png",
+                                 "mo_1404.png",
+                                 "mo_1405.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "127":  {
+                "atlas":  "Houri.atlas",
+                "folder":  "moetan_127",
+                "id":  127,
+                "textures":  [
+                                 "Houri.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "186":  {
+                "atlas":  "mo186.atlas",
+                "folder":  "moetan_186",
+                "id":  186,
+                "textures":  [
+                                 "mo186.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "138":  {
+                "atlas":  "M303.atlas",
+                "folder":  "moetan_138",
+                "id":  138,
+                "textures":  [
+                                 "M303.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "10":  {
+               "atlas":  "BatGirl.atlas",
+               "folder":  "moetan_010",
+               "id":  10,
+               "textures":  [
+                                "BatGirl.png"
+                            ],
+               "skeleton":  "skeleton.json"
+           },
+    "245":  {
+                "atlas":  "mo245.atlas",
+                "folder":  "moetan_245",
+                "id":  245,
+                "textures":  [
+                                 "mo245.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "234":  {
+                "atlas":  "mo234_spine.atlas",
+                "folder":  "moetan_234",
+                "id":  234,
+                "textures":  [
+                                 "mo234_spine.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "7":  {
+              "atlas":  "catgirl.atlas",
+              "folder":  "moetan_007",
+              "id":  7,
+              "textures":  [
+                               "catgirl.png"
+                           ],
+              "skeleton":  "skeleton.json"
+          },
+    "259":  {
+                "atlas":  "mo259.atlas",
+                "folder":  "moetan_259",
+                "id":  259,
+                "textures":  [
+                                 "mo259.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "148":  {
+                "atlas":  "mo_148.atlas",
+                "folder":  "moetan_148",
+                "id":  148,
+                "textures":  [
+                                 "mo_148.png",
+                                 "mo_1482.png",
+                                 "mo_1483.png",
+                                 "mo_1484.png",
+                                 "mo_1485.png",
+                                 "mo_1486.png",
+                                 "mo_1487.png",
+                                 "mo_1488.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "220":  {
+                "atlas":  "mo220.atlas",
+                "folder":  "moetan_220",
+                "id":  220,
+                "textures":  [
+                                 "mo220.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "161":  {
+                "atlas":  "mo161.atlas",
+                "folder":  "moetan_161",
+                "id":  161,
+                "textures":  [
+                                 "mo161.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            },
+    "222":  {
+                "atlas":  "BoneWolf.atlas",
+                "folder":  "moetan_222",
+                "id":  222,
+                "textures":  [
+                                 "BoneWolf.png"
+                             ],
+                "skeleton":  "skeleton.json"
+            }
