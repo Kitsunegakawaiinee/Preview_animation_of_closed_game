@@ -1,4 +1,4 @@
-﻿{
+{
     "184":  {
                 "atlas":  "mo184.atlas",
                 "folder":  "moetan_184",
@@ -1672,3 +1672,4 @@
                              ],
                 "skeleton":  "skeleton.json"
             }
+}

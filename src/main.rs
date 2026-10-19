@@ -109,6 +109,42 @@ fn handle_http_client(mut stream: TcpStream, root: &Path) {
         }
     };
 
+    // Auto-repair for JSON index files: ensure trailing closing brace if truncated
+    if relative_path.ends_with(".json") {
+        let mut content = Vec::new();
+        if file.read_to_end(&mut content).is_ok() {
+            let s = String::from_utf8_lossy(&content);
+            let trimmed = s.trim();
+            let final_bytes = if (trimmed.starts_with('{') && !trimmed.ends_with('}'))
+                || (trimmed.starts_with('[') && !trimmed.ends_with(']'))
+            {
+                let mut fixed = trimmed.to_string();
+                if trimmed.starts_with('{') {
+                    fixed.push_str("\n}\n");
+                } else {
+                    fixed.push_str("\n]\n");
+                }
+                fixed.into_bytes()
+            } else {
+                content
+            };
+
+            let header = format!(
+                "HTTP/1.1 200 OK\r\n\
+                Content-Type: {}\r\n\
+                Content-Length: {}\r\n\
+                Access-Control-Allow-Origin: *\r\n\
+                Cache-Control: no-cache\r\n\
+                Connection: close\r\n\r\n",
+                content_type,
+                final_bytes.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(&final_bytes);
+            return;
+        }
+    }
+
     let file_size = file.metadata().map(|m| m.len()).unwrap_or(0);
     let header = format!(
         "HTTP/1.1 200 OK\r\n\
@@ -332,8 +368,13 @@ impl MoeGalleryApp {
 
         let mut spine_map: HashMap<u64, SpineMeta> = HashMap::new();
         if let Ok(content) = fs::read_to_string(&spine_index_file) {
-            let clean = content.trim_start_matches('\u{feff}');
-            if let Ok(raw_map) = serde_json::from_str::<BTreeMap<String, SpineMeta>>(clean) {
+            let clean = content.trim_start_matches('\u{feff}').trim();
+            let repaired = if !clean.ends_with('}') {
+                format!("{}\n}}", clean)
+            } else {
+                clean.to_string()
+            };
+            if let Ok(raw_map) = serde_json::from_str::<BTreeMap<String, SpineMeta>>(&repaired) {
                 for (k, v) in raw_map {
                     if let Ok(id) = k.parse::<u64>() {
                         spine_map.insert(id, v);

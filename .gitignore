@@ -1,2 +1,8 @@
 target/
 Cargo.lock
+*.png
+info.json
+*.atlas
+*.bak
+*.bak2
+skeleton.json
