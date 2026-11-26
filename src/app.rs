@@ -206,7 +206,13 @@ impl MoeGalleryApp {
                 let size = [img.width() as usize, img.height() as usize];
                 let rgba = img.to_rgba8();
                 let pixels = rgba.into_raw();
-                let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
+                // Spine atlases are often exported with premultiplied alpha; uploading those
+                // through from_rgba_unmultiplied premultiplies twice (gray/dark edges).
+                let color_image = crate::spine::atlas_page_color_image(
+                    size,
+                    &pixels,
+                    crate::spine::atlas_text_has_pma(&atlas_str),
+                );
                 let handle = ctx.load_texture(
                     format!("{}_{}", sm.folder, page.name),
                     color_image,
