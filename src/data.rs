@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -60,8 +60,8 @@ impl Category {
     /// Change this one function if you want a different split.
     pub fn from_cost_type(cost_type: Option<&str>) -> Self {
         match cost_type {
-            Some("Free") => Category::Free,
-            Some("Festival") | Some("Ticket") => Category::Event,
+            Some("Free") | Some("Ticket") => Category::Free,
+            Some("Festival") => Category::Event,
             Some("Bundle") => Category::Premium,
             _ => Category::Event,
         }
@@ -126,6 +126,25 @@ pub struct CharacterEntry {
 pub enum Mode {
     Spine,
     Art,
+}
+
+/// Resolves a value from thm_index.json / token_index.json to a file path.
+///
+/// Accepted forms:
+///   * `"MT001.png"`                    bare name, looked up inside `index_dir` (e.g. `./token`)
+///   * `"Free/boss_001_thm.png"`        relative to `index_dir`
+///   * `"/thm/Free/boss_001_thm.png"`   rooted at the project folder (leading slash)
+///   * `"thm/Free/boss_001_thm.png"`    already starts with the index folder name
+pub fn resolve_index_path(base_dir: &Path, index_dir: &str, value: &str) -> PathBuf {
+    let v = value.replace('\\', "/");
+    if let Some(rooted) = v.strip_prefix('/') {
+        return base_dir.join(rooted);
+    }
+    let folder = index_dir.trim_start_matches("./").trim_end_matches('/');
+    if !folder.is_empty() && v.starts_with(&format!("{}/", folder)) {
+        return base_dir.join(&v);
+    }
+    base_dir.join(index_dir).join(&v)
 }
 
 /// 1 -> "I", 5 -> "V" ...

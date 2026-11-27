@@ -15,16 +15,17 @@ use eframe::egui::{
     TextureHandle, TextureOptions, Vec2,
 };
 use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::assets;
 use crate::audio::{AudioManager, UiEvent};
 use crate::data::{
-    load_characters, roman_numeral, Category, CharacterEntry, Mode, ART_DIR, SPINE_DIR, THM_DIR,
-    TOKEN_DIR, UI_DIR,
+    load_characters, resolve_index_path, roman_numeral, Category, CharacterEntry, Mode, ART_DIR,
+    SPINE_DIR, THM_DIR, TOKEN_DIR,
 };
 use crate::spine::{SpineAtlas, SpineInstance, SpineSkeleton};
 
@@ -73,11 +74,20 @@ fn bold_font(size: f32) -> FontId {
 }
 
 fn find_font(base_dir: &Path, names: &[&str]) -> Option<Vec<u8>> {
+    // 1) loose files next to the project
     for dir in FONT_DIRS {
         for name in names {
             let p = base_dir.join(dir).join(name);
             if let Ok(bytes) = std::fs::read(&p) {
                 return Some(bytes);
+            }
+        }
+    }
+    // 2) copy embedded into the executable (ui_assets/fonts/*.ttf at build time)
+    for name in names {
+        for rel in [format!("fonts/{}", name), name.to_string()] {
+            if let Some(b) = assets::embedded_bytes(&rel) {
+                return Some(b.to_vec());
             }
         }
     }
@@ -118,6 +128,12 @@ fn setup_fonts(ctx: &egui::Context, base_dir: &Path) {
     ctx.set_fonts(fonts);
 }
 
+/// Thumbnail cards show the real tier / rarity from gamedata.json when true.
+/// When false every card shows the fixed values below (rank V, 3 stars).
+const SHOW_REAL_TIER_AND_STARS: bool = false;
+const DISPLAY_TIER: u64 = 5;
+const DISPLAY_STARS: u64 = 3;
+
 /// Thumbnails decoded per frame (keeps scrolling smooth).
 const MAX_THUMB_LOADS_PER_FRAME: usize = 6;
 
@@ -140,7 +156,17 @@ fn decode_texture(
     path: &Path,
     keep_alpha: bool,
 ) -> Result<LoadedTexture, String> {
-    let img = image::open(path).map_err(|e| format!("{:?}: {}", path, e))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{:?}: {}", path, e))?;
+    decode_texture_bytes(ctx, name, &bytes, keep_alpha).map_err(|e| format!("{:?}: {}", path, e))
+}
+
+fn decode_texture_bytes(
+    ctx: &egui::Context,
+    name: &str,
+    bytes: &[u8],
+    keep_alpha: bool,
+) -> Result<LoadedTexture, String> {
+    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
     let size = [img.width() as usize, img.height() as usize];
     let rgba = img.to_rgba8().into_raw();
     let alpha = if keep_alpha {
@@ -230,6 +256,34 @@ fn paint_image(painter: &egui::Painter, tex: &LoadedTexture, rect: Rect, tint: C
     );
 }
 
+/// Error box shown in place of any picture that could not be found.
+fn paint_missing(painter: &egui::Painter, rect: Rect, what: &str) {
+    if rect.width() < 2.0 || rect.height() < 2.0 {
+        return;
+    }
+    let p = painter.with_clip_rect(rect);
+    let border = Color32::from_rgb(0xff, 0x5a, 0x5a);
+    let bw = 2.0_f32.min(rect.width() / 4.0).min(rect.height() / 4.0);
+    p.rect_filled(rect, 0.0, Color32::from_rgb(0x7a, 0x0b, 0x16));
+    p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(rect.width(), bw)), 0.0, border);
+    p.rect_filled(Rect::from_min_size(Pos2::new(rect.left(), rect.bottom() - bw), Vec2::new(rect.width(), bw)), 0.0, border);
+    p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(bw, rect.height())), 0.0, border);
+    p.rect_filled(Rect::from_min_size(Pos2::new(rect.right() - bw, rect.top()), Vec2::new(bw, rect.height())), 0.0, border);
+    if rect.width().min(rect.height()) < 40.0 {
+        p.text(rect.center(), Align2::CENTER_CENTER, "!", FontId::proportional(14.0), Color32::WHITE);
+    } else {
+        let size = (rect.width() / 14.0).clamp(8.0, 12.0);
+        let galley = p.layout(
+            format!("MISSING\n{}", what),
+            FontId::proportional(size),
+            Color32::WHITE,
+            rect.width() - 8.0,
+        );
+        let pos = rect.center() - galley.size() / 2.0;
+        p.galley(pos, galley, Color32::WHITE);
+    }
+}
+
 /// CSS `object-fit: cover; object-position: top`.
 fn paint_image_cover_top(painter: &egui::Painter, tex: &LoadedTexture, rect: Rect) {
     let img_aspect = tex.size.x / tex.size.y.max(1.0);
@@ -288,20 +342,6 @@ fn text_bold(painter: &egui::Painter, pos: Pos2, anchor: Align2, text: &str, fon
     painter.text(pos, anchor, text, font, color);
 }
 
-fn heart_points(rect: Rect) -> Vec<Pos2> {
-    let mut pts = Vec::new();
-    let n = 48;
-    for i in 0..n {
-        let t = i as f32 / n as f32 * std::f32::consts::TAU;
-        let x = 16.0 * t.sin().powi(3);
-        let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
-        pts.push(Pos2::new(
-            rect.center().x + x / 34.0 * rect.width(),
-            rect.center().y - (y + 1.5) / 30.0 * rect.height() * 0.95,
-        ));
-    }
-    pts
-}
 
 fn uv_px(tex: &LoadedTexture, x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
     Rect::from_min_max(
@@ -358,19 +398,7 @@ const BAR_BG_EXP: [f32; 4] = [0.0, 42.0, 41.0, 18.0];
 /// bottom_panel_bg.png 9-slice margins [left, top, right, bottom]
 const PANEL_SLICE: [f32; 4] = [12.0, 16.0, 12.0, 12.0];
 
-fn fallback_bar(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
-    paint_gradient_rounded(painter, rect, rect.height() / 2.0, top, bottom);
-}
 
-fn star_points(center: Pos2, r: f32) -> Vec<Pos2> {
-    let mut pts = Vec::new();
-    for i in 0..10 {
-        let ang = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
-        let rad = if i % 2 == 0 { r } else { r * 0.45 };
-        pts.push(Pos2::new(center.x + rad * ang.cos(), center.y + rad * ang.sin()));
-    }
-    pts
-}
 
 // ---------------------------------------------------------------------------
 // Light-weight snapshot of a character for the thumbnail grid
@@ -404,6 +432,10 @@ pub struct MoeGalleryApp {
 
     // Textures
     ui_cache: HashMap<String, Option<LoadedTexture>>,
+    /// UI sprites that could not be found on disk or inside the executable
+    missing_assets: Vec<String>,
+    /// files already reported as missing (so the log is not flooded)
+    reported_missing: HashSet<String>,
     thumb_cache: HashMap<String, Option<LoadedTexture>>,
     art_cache: HashMap<String, Option<LoadedTexture>>,
     thumb_loads_this_frame: usize,
@@ -429,8 +461,11 @@ pub struct MoeGalleryApp {
 
 impl MoeGalleryApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let base_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let (characters, load_log) = load_characters(&base_dir);
+        let (base_dir, root_log) = assets::resolve_base_dir();
+        let (characters, mut load_log) = load_characters(&base_dir);
+        for l in root_log.into_iter().rev() {
+            load_log.insert(0, l);
+        }
 
         let mut app = Self {
             characters,
@@ -442,6 +477,8 @@ impl MoeGalleryApp {
             log_messages: load_log,
             base_dir,
             ui_cache: HashMap::new(),
+            missing_assets: Vec::new(),
+            reported_missing: HashSet::new(),
             thumb_cache: HashMap::new(),
             art_cache: HashMap::new(),
             thumb_loads_this_frame: 0,
@@ -457,6 +494,7 @@ impl MoeGalleryApp {
 
         setup_fonts(&cc.egui_ctx, &app.base_dir);
         app.setup_theme(&cc.egui_ctx);
+        app.preload_ui_assets(&cc.egui_ctx);
         app.log("Moe Gallery Native Client initialized.");
         app.audio.emit(UiEvent::AppStarted);
 
@@ -521,14 +559,47 @@ impl MoeGalleryApp {
         if let Some(c) = self.ui_cache.get(file) {
             return c.clone();
         }
-        let path = self.base_dir.join(UI_DIR).join(file);
-        let loaded = if path.exists() {
-            decode_texture(ctx, &format!("ui_{}", file), &path, false).ok()
-        } else {
-            None
+        let loaded = match assets::load_bytes(&self.base_dir, file) {
+            Some((bytes, _src)) => decode_texture_bytes(ctx, &format!("ui_{}", file), &bytes, false).ok(),
+            None => None,
         };
         self.ui_cache.insert(file.to_string(), loaded.clone());
         loaded
+    }
+
+    /// Loads every UI sprite once at start-up and reports what is missing (log + on-screen note).
+    fn preload_ui_assets(&mut self, ctx: &egui::Context) {
+        let mut disk = 0;
+        let mut embedded = 0;
+        let mut missing = Vec::new();
+        for file in assets::UI_ASSET_FILES {
+            let src = assets::load_bytes(&self.base_dir, file).map(|(_, s)| s);
+            match src {
+                Some(assets::Source::Disk) => disk += 1,
+                Some(assets::Source::Embedded) => embedded += 1,
+                None => missing.push(file.to_string()),
+            }
+            let _ = self.ui_tex(ctx, file);
+        }
+        // the tab sprite may also be called btn_MoetanGroup_2.png
+        if missing.iter().any(|m| m == "btn_MoetanGroup.png")
+            && assets::load_bytes(&self.base_dir, "btn_MoetanGroup_2.png").is_some()
+        {
+            missing.retain(|m| m != "btn_MoetanGroup.png");
+        }
+        let total = assets::UI_ASSET_FILES.len();
+        self.log(format!(
+            "UI assets: {}/{} found ({} from {}/ui_assets, {} embedded in the program)",
+            total - missing.len(),
+            total,
+            disk,
+            self.base_dir.display(),
+            embedded
+        ));
+        if !missing.is_empty() {
+            self.log(format!("UI assets MISSING: {}", missing.join(", ")));
+        }
+        self.missing_assets = missing;
     }
 
     /// First existing sprite of several candidate file names.
@@ -541,8 +612,11 @@ impl MoeGalleryApp {
         None
     }
 
-    fn thumb_tex(&mut self, ctx: &egui::Context, dir: &str, file: &str) -> Option<LoadedTexture> {
-        let key = format!("{}/{}", dir, file);
+    /// Thumbnail picture. `value` comes from thm_index.json: a bare file name, a path relative to
+    /// `thm/`, or a project-rooted path such as "/thm/Free/boss_001_thm.png".
+    fn thumb_tex(&mut self, ctx: &egui::Context, value: &str) -> Option<LoadedTexture> {
+        let path = resolve_index_path(&self.base_dir, THM_DIR, value);
+        let key = path.to_string_lossy().to_string();
         if let Some(c) = self.thumb_cache.get(&key) {
             return c.clone();
         }
@@ -551,14 +625,35 @@ impl MoeGalleryApp {
             return None;
         }
         self.thumb_loads_this_frame += 1;
-        let path = self.base_dir.join(dir).join(file);
-        let loaded = if path.exists() {
-            decode_texture(ctx, &format!("thm_{}", key), &path, false).ok()
-        } else {
-            None
-        };
+        let loaded = self.load_file_tex(ctx, "thm", &path);
         self.thumb_cache.insert(key, loaded.clone());
         loaded
+    }
+
+    /// Token picture (token_index.json value, same path rules as thumbnails).
+    fn token_tex(&mut self, ctx: &egui::Context, value: &str) -> Option<LoadedTexture> {
+        let path = resolve_index_path(&self.base_dir, TOKEN_DIR, value);
+        let key = path.to_string_lossy().to_string();
+        if let Some(c) = self.thumb_cache.get(&key) {
+            return c.clone();
+        }
+        let loaded = self.load_file_tex(ctx, "token", &path);
+        self.thumb_cache.insert(key, loaded.clone());
+        loaded
+    }
+
+    /// Reads + decodes one picture; a missing / broken file is logged once.
+    fn load_file_tex(&mut self, ctx: &egui::Context, kind: &str, path: &Path) -> Option<LoadedTexture> {
+        let name = format!("{}_{}", kind, path.display());
+        match decode_texture(ctx, &name, path, false) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                if self.reported_missing.insert(path.to_string_lossy().to_string()) {
+                    self.log(format!("MISSING {} picture: {}", kind, e));
+                }
+                None
+            }
+        }
     }
 
     fn art_tex(&mut self, ctx: &egui::Context, folder: &str, file: &str) -> Option<LoadedTexture> {
@@ -567,19 +662,21 @@ impl MoeGalleryApp {
             return c.clone();
         }
         let path = self.base_dir.join(ART_DIR).join(folder).join(file);
-        let loaded = if path.exists() {
-            match decode_texture(ctx, &format!("art_{}", key), &path, true) {
-                Ok(t) => Some(t),
-                Err(e) => {
-                    self.log(format!("Failed to load image {}", e));
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let loaded = self.load_file_tex_alpha(ctx, &key, &path);
         self.art_cache.insert(key, loaded.clone());
         loaded
+    }
+
+    fn load_file_tex_alpha(&mut self, ctx: &egui::Context, key: &str, path: &Path) -> Option<LoadedTexture> {
+        match decode_texture(ctx, &format!("art_{}", key), path, true) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                if self.reported_missing.insert(path.to_string_lossy().to_string()) {
+                    self.log(format!("MISSING art picture: {}", e));
+                }
+                None
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -765,27 +862,12 @@ impl MoeGalleryApp {
     fn paint_background(&mut self, ctx: &egui::Context) {
         let screen = ctx.screen_rect();
         let painter = ctx.layer_painter(egui::LayerId::background());
-        // fallback gradient (#f3a684 -> #ea9188 -> #df5b93 -> #b61d79 -> #5e0842)
-        let stops = [
-            (0.0, rgb(0xf3a684)),
-            (0.28, rgb(0xea9188)),
-            (0.58, rgb(0xdf5b93)),
-            (0.82, rgb(0xb61d79)),
-            (1.0, rgb(0x5e0842)),
-        ];
-        let mut mesh = egui::Mesh::default();
-        for (t, c) in stops {
-            let y = screen.top() + screen.height() * t;
-            mesh.vertices.push(epaint::Vertex { pos: Pos2::new(screen.left(), y), uv: epaint::WHITE_UV, color: c });
-            mesh.vertices.push(epaint::Vertex { pos: Pos2::new(screen.right(), y), uv: epaint::WHITE_UV, color: c });
-        }
-        for i in 0..(stops.len() as u32 - 1) {
-            let b = i * 2;
-            mesh.indices.extend_from_slice(&[b, b + 1, b + 2, b + 1, b + 3, b + 2]);
-        }
-        painter.add(Shape::mesh(mesh));
-        if let Some(t) = self.ui_tex(ctx, "rubbing_bg.png") {
-            paint_image(&painter, &t, screen, Color32::WHITE);
+        match self.ui_tex(ctx, "rubbing_bg.png") {
+            Some(t) => paint_image(&painter, &t, screen, Color32::WHITE),
+            // no own artwork: plain dark red + the warning note at the top of the stage
+            None => {
+                painter.rect_filled(screen, 0.0, Color32::from_rgb(0x3a, 0x0a, 0x14));
+            }
         }
     }
 
@@ -803,19 +885,21 @@ impl MoeGalleryApp {
         let painter = ui.painter().clone();
         painter.rect_filled(book.translate(Vec2::new(0.0, 3.0)).expand(2.0), 14.0, Color32::from_black_alpha(70));
         painter.rect_filled(book.expand(2.5), 14.0, white_a(245));
-        painter.rect_filled(book, 12.0, rgb(0xf7c2b0));
-        if let Some(t) = self.ui_tex(ctx, "bg-moe-book.png") {
-            // CSS: background-size: 130% auto; background-position: 73% 40%; no-repeat
-            let w = book.width() * 1.3;
-            let h = w * t.size.y / t.size.x.max(1.0);
-            let x = book.left() + (book.width() - w) * 0.73;
-            let y = book.top() + (book.height() - h) * 0.40;
-            paint_image(
-                &painter.with_clip_rect(book),
-                &t,
-                Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)),
-                Color32::WHITE,
-            );
+        match self.ui_tex(ctx, "bg-moe-book.png") {
+            Some(t) => {
+                // CSS: background-size: 130% auto; background-position: 73% 40%; no-repeat
+                let w = book.width() * 1.3;
+                let h = w * t.size.y / t.size.x.max(1.0);
+                let x = book.left() + (book.width() - w) * 0.73;
+                let y = book.top() + (book.height() - h) * 0.40;
+                paint_image(
+                    &painter.with_clip_rect(book),
+                    &t,
+                    Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)),
+                    Color32::WHITE,
+                );
+            }
+            None => paint_missing(&painter, book, "bg-moe-book.png"),
         }
 
         let inner = book.shrink2(Vec2::new(8.0, 8.0));
@@ -825,12 +909,12 @@ impl MoeGalleryApp {
             // ---- tabs ----
             let tab_w = (ui.available_width() - 12.0) / 3.0;
             let tabs = [
-                (Category::Free, "menu_Free.png", "F"),
-                (Category::Event, "menu_Event.png", "E"),
-                (Category::Premium, "menu_Premium.png", "P"),
+                (Category::Free, "menu_Free.png"),
+                (Category::Event, "menu_Event.png"),
+                (Category::Premium, "menu_Premium.png"),
             ];
             ui.horizontal(|ui| {
-                for (cat, icon, letter) in tabs {
+                for (cat, icon) in tabs {
                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 44.0), Sense::click());
                     let active = self.filter == cat;
                     let tint = if active {
@@ -850,23 +934,12 @@ impl MoeGalleryApp {
                     };
                     match self.ui_tex_any(ctx, &["btn_MoetanGroup_2.png", "btn_MoetanGroup.png"]) {
                         Some(t) => paint_image(&p, &t, rect, tint),
-                        None => {
-                            p.rect_filled(rect, 10.0, rgb(0x4e1717));
-                            paint_gradient_rounded(
-                                &p,
-                                rect.shrink(3.0),
-                                8.0,
-                                lerp_color(rgb(0xdc5c96), Color32::BLACK, if active { 0.35 } else { 0.0 }),
-                                lerp_color(rgb(0x9b2266), Color32::BLACK, if active { 0.35 } else { 0.0 }),
-                            );
-                        }
+                        None => paint_missing(&p, rect, "btn_MoetanGroup.png"),
                     }
                     let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(32.0));
                     match self.ui_tex(ctx, icon) {
                         Some(t) => paint_image(&p, &t, icon_rect, Color32::WHITE),
-                        None => {
-                            text_bold(&p, rect.center(), Align2::CENTER_CENTER, letter, FontId::proportional(18.0), Color32::WHITE);
-                        }
+                        None => paint_missing(&p, icon_rect, icon),
                     }
                     if resp.clicked() && self.filter != cat {
                         self.filter = cat;
@@ -951,14 +1024,7 @@ impl MoeGalleryApp {
         let bg_file = if selected { "gallery_thm_bg_select_1.png" } else { "gallery_thm_bg.png" };
         match self.ui_tex(ctx, bg_file) {
             Some(t) => paint_image(&painter, &t, rect, Color32::WHITE),
-            None => {
-                let (a, b) = if selected {
-                    (rgb(0x5f4216), rgb(0xe39e38))
-                } else {
-                    (rgb(0x56103b), rgb(0xe83f96))
-                };
-                paint_gradient_rounded(&painter, rect, 10.0, a, b);
-            }
+            None => paint_missing(&painter, rect, bg_file),
         }
 
         // z10: portrait (2px border, 18px bottom margin)
@@ -967,40 +1033,31 @@ impl MoeGalleryApp {
             Pos2::new(rect.right() - 2.0, rect.bottom() - 18.0),
         );
         let thumb = match card.thumb_file {
-            Some(ref f) => self.thumb_tex(ctx, THM_DIR, f),
+            Some(ref f) => self.thumb_tex(ctx, f),
             None => None,
         };
         match thumb {
             Some(t) => paint_image_cover_top(&painter.with_clip_rect(inner), &t, inner),
             None => {
-                paint_gradient_rounded(&painter, inner, 8.0, rgb(0x7a2a5a), rgb(0x3a0f2c));
-                painter.text(
-                    inner.center(),
-                    Align2::CENTER_CENTER,
-                    format!("#{}", card.id),
-                    FontId::proportional(14.0),
-                    white_a(150),
-                );
+                let what = card
+                    .thumb_file
+                    .clone()
+                    .unwrap_or_else(|| format!("no thumbnail for id {}", card.id));
+                paint_missing(&painter, inner, &what);
             }
         }
 
         // z15: gold selection frame
         if selected {
-            if let Some(t) = self.ui_tex(ctx, "gallery_thm_bg_select_2.png") {
-                paint_image(&painter, &t, rect, Color32::WHITE);
-            } else {
-                // simple gold frame made of four bars
-                let c = rgb(0xf7df63);
-                let w = 3.0;
-                painter.rect_filled(Rect::from_min_size(rect.min, Vec2::new(rect.width(), w)), 0.0, c);
-                painter.rect_filled(Rect::from_min_size(Pos2::new(rect.left(), rect.bottom() - w), Vec2::new(rect.width(), w)), 0.0, c);
-                painter.rect_filled(Rect::from_min_size(rect.min, Vec2::new(w, rect.height())), 0.0, c);
-                painter.rect_filled(Rect::from_min_size(Pos2::new(rect.right() - w, rect.top()), Vec2::new(w, rect.height())), 0.0, c);
+            match self.ui_tex(ctx, "gallery_thm_bg_select_2.png") {
+                Some(t) => paint_image(&painter, &t, rect, Color32::WHITE),
+                None => paint_missing(&painter, rect, "gallery_thm_bg_select_2.png"),
             }
         }
 
         // z20: roman numeral (tier) + stars (rarity)
-        if let Some(tier) = card.tier {
+        let tier_shown = if SHOW_REAL_TIER_AND_STARS { card.tier } else { Some(DISPLAY_TIER) };
+        if let Some(tier) = tier_shown {
             let rp = Pos2::new(rect.left() + 6.0, rect.bottom() - 2.0);
             painter.text(
                 rp + Vec2::new(0.0, 2.0),
@@ -1022,20 +1079,15 @@ impl MoeGalleryApp {
         }
         let star_tex = self.ui_tex(ctx, "gallery_thm_star_on.png");
         let mut x = rect.right() - 6.0 - THUMB_STAR_SIZE;
-        for _ in 0..card.rarity {
+        let stars_shown = if SHOW_REAL_TIER_AND_STARS { card.rarity } else { DISPLAY_STARS };
+        for _ in 0..stars_shown {
             let r = Rect::from_min_size(
                 Pos2::new(x, rect.bottom() - 4.0 - THUMB_STAR_SIZE),
                 Vec2::splat(THUMB_STAR_SIZE),
             );
             match star_tex {
                 Some(ref t) => paint_image(&painter, t, r, Color32::WHITE),
-                None => {
-                    painter.add(Shape::convex_polygon(
-                        star_points(r.center(), THUMB_STAR_SIZE / 2.0),
-                        rgb(0xffbe2e),
-                        egui::Stroke::new(1.0_f32, rgb(0xfff3b0)),
-                    ));
-                }
+                None => paint_missing(&painter, r, "gallery_thm_star_on.png"),
             }
             x -= THUMB_STAR_SIZE + 1.0;
         }
@@ -1108,6 +1160,7 @@ impl MoeGalleryApp {
         self.draw_right_strip(ui, ctx, stage, entry.as_ref());
         self.draw_hud(ui, ctx, stage, entry.as_ref());
         self.draw_toast(ui, stage);
+        self.draw_asset_warning(ui, stage);
     }
 
     fn draw_art(
@@ -1123,13 +1176,7 @@ impl MoeGalleryApp {
         let folder = match entry.art_folder {
             Some(ref f) => f.clone(),
             None => {
-                painter.text(
-                    stage.center(),
-                    Align2::CENTER_CENTER,
-                    "No art folder indexed for this character",
-                    FontId::proportional(16.0),
-                    white_a(200),
-                );
+                paint_missing(&painter, rig.shrink(rig.width() * 0.2), "no art folder in art_index.json");
                 return;
             }
         };
@@ -1149,13 +1196,9 @@ impl MoeGalleryApp {
         let base = match base {
             Some(b) => b,
             None => {
-                painter.text(
-                    stage.center(),
-                    Align2::CENTER_CENTER,
-                    format!("Art missing for Level {}", level),
-                    FontId::proportional(16.0),
-                    rgb(0xffd0e0),
-                );
+                let what = format!("{}/{}/{}", ART_DIR.trim_start_matches("./"), folder, base_file);
+                let box_rect = contain_rect(rig, Vec2::new(1092.0, 1400.0));
+                paint_missing(&painter, box_rect, &what);
                 return;
             }
         };
@@ -1229,8 +1272,6 @@ impl MoeGalleryApp {
         enabled: bool,
         norm_file: &str,
         act_file: &str,
-        label: &str,
-        glow: Color32,
     ) -> bool {
         let base_rect = Rect::from_center_size(center, Vec2::splat(size));
         let resp = ui.interact(base_rect, Id::new(id), if enabled { Sense::click() } else { Sense::hover() });
@@ -1243,25 +1284,7 @@ impl MoeGalleryApp {
         match self.ui_tex(ctx, file) {
             // the sprites already contain their own glow, so no extra halo
             Some(t) => paint_image(&painter, &t, contain_rect(rect, t.size), tint),
-            None => {
-                if active {
-                    painter.circle_filled(center, size * 0.62, glow);
-                }
-                let r = rect.width() / 2.0 - 2.0;
-                painter.circle_filled(center, r + 3.0, if active { rgb(0xffc2dc) } else { rgb(0xff2e79) });
-                painter.circle_filled(center, r, if enabled { rgb(0xff5a96) } else { rgb(0x9a5a72) });
-                painter.circle_filled(center - Vec2::new(r * 0.25, r * 0.3), r * 0.45, white_a(70));
-                text_outlined(
-                    &painter,
-                    center,
-                    Align2::CENTER_CENTER,
-                    label,
-                    FontId::proportional(size * 0.42),
-                    Color32::WHITE,
-                    rgb(0xaa2355),
-                    1.0,
-                );
-            }
+            None => paint_missing(&painter, rect, file),
         }
         enabled && resp.clicked()
     }
@@ -1296,37 +1319,16 @@ impl MoeGalleryApp {
         let cx = strip.center().x;
         let mut y = strip.top() + pad_y;
         let token_rect = Rect::from_min_size(Pos2::new(cx - token / 2.0, y), Vec2::splat(token));
-        let token_tex = match entry.and_then(|e| e.token_file.clone()) {
-            Some(f) => {
-                let path = format!("{}/{}", TOKEN_DIR, f);
-                if let Some(c) = self.ui_cache.get(&path) {
-                    c.clone()
-                } else {
-                    let full = self.base_dir.join(TOKEN_DIR).join(&f);
-                    let loaded = if full.exists() {
-                        decode_texture(ctx, &format!("token_{}", f), &full, false).ok()
-                    } else {
-                        None
-                    };
-                    self.ui_cache.insert(path, loaded.clone());
-                    loaded
-                }
-            }
+        let token_value = entry.and_then(|e| e.token_file.clone());
+        let token_tex = match token_value {
+            Some(ref f) => self.token_tex(ctx, f),
             None => None,
         };
         match token_tex {
             Some(t) => paint_image(&painter, &t, contain_rect(token_rect, t.size), Color32::WHITE),
             None => {
-                // diamond fallback
-                let c = token_rect.center();
-                let r = token / 2.0 - 2.0;
-                let pts = vec![
-                    Pos2::new(c.x, c.y - r),
-                    Pos2::new(c.x + r, c.y),
-                    Pos2::new(c.x, c.y + r),
-                    Pos2::new(c.x - r, c.y),
-                ];
-                painter.add(Shape::convex_polygon(pts, rgb(0x7d5387), egui::Stroke::new(2.0_f32, rgb(0xf3d5f7))));
+                let what = token_value.unwrap_or_else(|| "no token".to_string());
+                paint_missing(&painter, token_rect, &what);
             }
         }
         y += token + 2.0;
@@ -1340,7 +1342,8 @@ impl MoeGalleryApp {
         let anims: Vec<String> = entry.map(|e| e.animations.clone()).unwrap_or_default();
         let has_spine = entry.map_or(false, |e| e.spine_meta.is_some());
         let mut clicked_slot = None;
-        for slot in 1..=n {
+        // top button = animation 3, bottom = animation 1
+        for slot in (1..=n).rev() {
             let center = Pos2::new(cx, y + EX_BTN_SIZE / 2.0);
             let enabled = has_spine && Self::animation_for_slot(&anims, slot).is_some();
             let active = self.mode == Mode::Spine && self.anim_slot == slot;
@@ -1354,8 +1357,6 @@ impl MoeGalleryApp {
                 enabled,
                 &format!("btn_extra_lv_norm_{}.png", slot),
                 &format!("btn_extra_lv_act_{}.png", slot),
-                &format!("{}", slot),
-                Color32::from_rgba_premultiplied(70, 60, 38, 70),
             ) {
                 clicked_slot = Some(slot);
             }
@@ -1475,8 +1476,6 @@ impl MoeGalleryApp {
                 has_art,
                 &format!("btn_lv_norm_{}.png", lv),
                 &format!("btn_lv_act_{}.png", lv),
-                &format!("{}", lv),
-                Color32::from_rgba_premultiplied(80, 41, 60, 80),
             ) {
                 clicked_level = Some(lv);
             }
@@ -1508,10 +1507,7 @@ impl MoeGalleryApp {
         // ---- panel: your bottom_panel_bg.png (9-slice) ----
         match self.ui_tex(ctx, "bottom_panel_bg.png") {
             Some(t) => paint_nine_slice(&painter, &t, hud, PANEL_SLICE, Color32::WHITE),
-            None => {
-                painter.rect_filled(hud, 18.0, rgb(0xffe9e5));
-                paint_gradient_rounded(&painter, hud.shrink(2.0), 16.0, rgb(0xffd3cc), rgb(0xf4a59e));
-            }
+            None => paint_missing(&painter, hud, "bottom_panel_bg.png"),
         }
 
         // ---- left column: heart + CP pill ----
@@ -1526,19 +1522,12 @@ impl MoeGalleryApp {
         );
         match self.ui_tex(ctx, "cp_bar.png") {
             Some(t) => paint_image(&painter, &t, contain_rect(heart, t.size), Color32::WHITE),
-            None => {
-                let pts = heart_points(heart);
-                painter.add(Shape::convex_polygon(pts, rgb(0xff269c), egui::Stroke::new(3.0_f32, Color32::WHITE)));
-                painter.circle_filled(heart.center() + Vec2::new(-16.0, -12.0), 7.0, white_a(120));
-            }
+            None => paint_missing(&painter, heart, "cp_bar.png"),
         }
         // CP value pill: your cp_value_bg.png
         match self.ui_tex(ctx, "cp_value_bg.png") {
             Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 8.0, pill, Color32::WHITE),
-            None => {
-                painter.rect_filled(pill.expand(1.0), 11.0, white_a(215));
-                paint_gradient_rounded(&painter, pill, 10.0, rgb(0xff38a4), rgb(0xd90074));
-            }
+            None => paint_missing(&painter, pill, "cp_value_bg.png"),
         }
         text_outlined(
             &painter,
@@ -1560,9 +1549,7 @@ impl MoeGalleryApp {
         let name_rect = row(6.0, 28.0);
         match self.ui_tex(ctx, "bar_bg.png") {
             Some(t) => paint_hslice(&painter, &t, BAR_BG_NAME, 12.0, name_rect, Color32::WHITE),
-            None => {
-                painter.rect_filled(name_rect, 14.0, rgb(0xfff5f7));
-            }
+            None => paint_missing(&painter, name_rect, "bar_bg.png"),
         }
         let name = entry.map(|e| e.name.as_str()).unwrap_or("");
         text_bold(
@@ -1578,15 +1565,13 @@ impl MoeGalleryApp {
         let climax = row(39.0, 18.0);
         match self.ui_tex(ctx, "bar_bg.png") {
             Some(t) => paint_hslice(&painter, &t, BAR_BG_CLIMAX, 7.0, climax, Color32::WHITE),
-            None => {
-                painter.rect_filled(climax, 9.0, rgb(0x6d1b53));
-            }
+            None => paint_missing(&painter, climax, "bar_bg.png"),
         }
         let c_inset = 2.0 * climax.height() / BAR_BG_CLIMAX[3];
         let climax_fill = climax.shrink(c_inset);
         match self.ui_tex(ctx, "climax_bar.png") {
             Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 4.0, climax_fill, Color32::WHITE),
-            None => fallback_bar(&painter, climax_fill, rgb(0xff77f7), rgb(0xc41ab8)),
+            None => paint_missing(&painter, climax_fill, "climax_bar.png"),
         }
         text_outlined(
             &painter,
@@ -1603,16 +1588,13 @@ impl MoeGalleryApp {
         let exp = row(62.0, 20.0);
         match self.ui_tex(ctx, "bar_bg.png") {
             Some(t) => paint_hslice(&painter, &t, BAR_BG_EXP, 10.0, exp, Color32::WHITE),
-            None => {
-                painter.rect_filled(exp, 10.0, rgb(0xff5286));
-                painter.rect_filled(exp.shrink(1.5), 9.0, rgb(0x3a3638));
-            }
+            None => paint_missing(&painter, exp, "bar_bg.png"),
         }
         let e_inset = 1.5 * exp.height() / BAR_BG_EXP[3];
         let exp_fill = exp.shrink(e_inset);
         match self.ui_tex(ctx, "cp_value_bg.png") {
             Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 8.0, exp_fill, Color32::WHITE),
-            None => fallback_bar(&painter, exp_fill, rgb(0xff66b2), rgb(0xd90b6c)),
+            None => paint_missing(&painter, exp_fill, "cp_value_bg.png"),
         }
         text_outlined(
             &painter,
@@ -1635,18 +1617,36 @@ impl MoeGalleryApp {
                 paint_image(&painter, &t, r, Color32::WHITE);
             }
             None => {
-                text_outlined(
-                    &painter,
-                    Pos2::new(exp.right() - 4.0, exp.bottom() + 2.0),
-                    Align2::RIGHT_BOTTOM,
-                    "MAX",
-                    FontId::proportional(24.0),
-                    rgb(0xff8c94),
-                    Color32::WHITE,
-                    1.5,
+                let r = Rect::from_min_size(
+                    Pos2::new(exp.right() + 4.0 - 70.0, exp.bottom() + 6.0 - stamp_h),
+                    Vec2::new(70.0, stamp_h),
                 );
+                paint_missing(&painter, r, "IntimacyExp_bar_max.png");
             }
         }
+    }
+
+    /// Small note at the top of the stage while UI sprites are missing (so it is obvious why the
+    /// fallback shapes are shown, and exactly which files and folder to fix).
+    fn draw_asset_warning(&self, ui: &mut egui::Ui, stage: Rect) {
+        if self.missing_assets.is_empty() {
+            return;
+        }
+        let shown: Vec<&str> = self.missing_assets.iter().take(6).map(|s| s.as_str()).collect();
+        let more = self.missing_assets.len().saturating_sub(shown.len());
+        let text = format!(
+            "{} UI sprite(s) not found in {}/ui_assets : {}{}",
+            self.missing_assets.len(),
+            self.base_dir.display(),
+            shown.join(", "),
+            if more > 0 { format!(" (+{} more)", more) } else { String::new() }
+        );
+        let painter = ui.painter().clone();
+        let galley = painter.layout(text, FontId::proportional(11.0), Color32::WHITE, (stage.width() - 40.0).max(100.0));
+        let size = galley.size() + Vec2::new(20.0, 10.0);
+        let rect = Rect::from_min_size(Pos2::new(stage.left() + 12.0, stage.top() + 8.0), size);
+        painter.rect_filled(rect, 8.0, Color32::from_rgba_premultiplied(120, 10, 20, 230));
+        painter.galley(rect.min + Vec2::new(10.0, 5.0), galley, Color32::WHITE);
     }
 
     fn draw_toast(&mut self, ui: &mut egui::Ui, stage: Rect) {
