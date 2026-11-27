@@ -2363,7 +2363,14 @@ impl SpineInstance {
         items
     }
 
+    /// Renders into `viewport_rect` (fit + clip). Same as before.
     pub fn render(&self, ui: &mut egui::Ui, viewport_rect: Rect, cam_zoom: f32, cam_offset: Vec2) {
+        self.render_fit(ui, viewport_rect, viewport_rect, cam_zoom, cam_offset);
+    }
+
+    /// Fits the skeleton into `fit_rect` but clips drawing to `clip_rect`
+    /// (so zoomed-in content can extend past the fit box).
+    pub fn render_fit(&self, ui: &mut egui::Ui, viewport_rect: Rect, clip_rect: Rect, cam_zoom: f32, cam_offset: Vec2) {
         let (bounds_center, bounds_size) = self.bounds_cache.unwrap_or((
             Pos2::new(0.0, 0.0),
             Vec2::new(self.skeleton.width * 1.25, self.skeleton.height * 1.25),
@@ -2393,7 +2400,7 @@ impl SpineInstance {
             .and_then(|name| self.skeleton.animations.get(name));
 
         let items = self.build_draw_items(&world_mats, self.anim_time, anim);
-        let painter = ui.painter().with_clip_rect(viewport_rect);
+        let painter = ui.painter().with_clip_rect(clip_rect);
 
         // Merge consecutive items that share a texture page into one egui mesh.
         let mut current: Option<(String, egui::Mesh)> = None;

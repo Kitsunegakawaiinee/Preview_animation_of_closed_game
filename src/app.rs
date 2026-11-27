@@ -1,22 +1,388 @@
 //! Main application UI — MoeGalleryApp struct, egui/eframe logic.
+//!
+//! Layout follows the HTML prototype:
+//!   * left sidebar  : Free / Event / Premium tabs, collection counter, 3-column thumbnail grid
+//!   * stage         : art picture (or Spine animation) with drag-pan + wheel-zoom
+//!   * left strip    : MT token + animation buttons  (Spine animations)
+//!   * right strip   : zoom slider + art level buttons LV5..LV1
+//!   * bottom HUD    : heart / CP, name, climax bar, intimacy bar  (static, only the name changes)
+
+#![allow(deprecated)]
 
 use arboard::Clipboard;
-use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, TextureOptions, Vec2};
+use eframe::egui::{
+    self, epaint, Align2, Color32, FontData, FontFamily, FontId, Id, Pos2, Rect, Sense, Shape,
+    TextureHandle, TextureOptions, Vec2,
+};
 use regex::Regex;
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use crate::data::{load_characters, CharacterEntry, Mode, ART_DIR, SPINE_DIR};
+use crate::audio::{AudioManager, UiEvent};
+use crate::data::{
+    load_characters, roman_numeral, Category, CharacterEntry, Mode, ART_DIR, SPINE_DIR, THM_DIR,
+    TOKEN_DIR, UI_DIR,
+};
 use crate::spine::{SpineAtlas, SpineInstance, SpineSkeleton};
+
+// ---------------------------------------------------------------------------
+// Tunables (the prototype's CSS variables)
+// ---------------------------------------------------------------------------
+
+/// How long the "click" picture stays on screen after the art is clicked.
+const CLICK_FLASH: Duration = Duration::from_millis(300);
+
+const SIDEBAR_WIDTH_FRAC: f32 = 0.28;
+const SIDEBAR_MIN_W: f32 = 265.0;
+const SIDEBAR_MAX_W: f32 = 380.0;
+
+const THUMB_STAR_SIZE: f32 = 16.0;
+const ROMAN_FONT_SIZE: f32 = 24.0;
+const THUMB_ASPECT: f32 = 0.63; // width / height
+
+const LV_BTN_SIZE: f32 = 48.0;
+const EX_BTN_SIZE: f32 = 44.0;
+
+const HUD_MAX_WIDTH: f32 = 600.0;
+const HUD_HEIGHT: f32 = 88.0;
+const CP_HEART_W: f32 = 84.0;
+const CP_HEART_H: f32 = 72.0;
+
+const ZOOM_MIN: f32 = 0.3;
+const ZOOM_MAX: f32 = 4.0;
+const SLIDER_ZOOM_MIN: f32 = 0.6;
+const SLIDER_ZOOM_MAX: f32 = 2.0;
+
+/// HUD texts that are intentionally static (only the name changes).
+const HUD_CP_TEXT: &str = "CP: 200/200";
+const HUD_EXP_TEXT: &str = "Intimacy Exp: 79100 / 79100";
+
+/// Name of the bold font family (Fredoka Bold when the font file is found, otherwise
+/// the default egui font, so it is always safe to use).
+const BOLD_FAMILY: &str = "fredoka-bold";
+static BOLD_LOADED: AtomicBool = AtomicBool::new(false);
+
+/// Folders searched for the Fredoka .ttf files (relative to the working directory).
+const FONT_DIRS: [&str; 4] = ["ui_assets/fonts", "fonts", "ui_assets", "assets/fonts"];
+
+fn bold_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(BOLD_FAMILY.into()))
+}
+
+fn find_font(base_dir: &Path, names: &[&str]) -> Option<Vec<u8>> {
+    for dir in FONT_DIRS {
+        for name in names {
+            let p = base_dir.join(dir).join(name);
+            if let Ok(bytes) = std::fs::read(&p) {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+/// Installs Fredoka (regular + bold) if the font files exist; keeps egui's default fonts as
+/// fallback for symbols. Missing files are not an error.
+fn setup_fonts(ctx: &egui::Context, base_dir: &Path) {
+    let mut fonts = egui::FontDefinitions::default();
+
+    if let Some(bytes) = find_font(base_dir, &["Fredoka-Regular.ttf", "Fredoka-Medium.ttf"]) {
+        fonts.font_data.insert("fredoka".to_owned(), FontData::from_owned(bytes).into());
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, "fredoka".to_owned());
+    }
+
+    let mut bold_list: Vec<String> = Vec::new();
+    if let Some(bytes) = find_font(base_dir, &["Fredoka-Bold.ttf", "Fredoka-SemiBold.ttf"]) {
+        fonts.font_data.insert("fredoka-bold".to_owned(), FontData::from_owned(bytes).into());
+        bold_list.push("fredoka-bold".to_owned());
+        BOLD_LOADED.store(true, Ordering::Relaxed);
+    }
+    bold_list.extend(
+        fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    fonts
+        .families
+        .insert(FontFamily::Name(BOLD_FAMILY.into()), bold_list);
+
+    ctx.set_fonts(fonts);
+}
+
+/// Thumbnails decoded per frame (keeps scrolling smooth).
+const MAX_THUMB_LOADS_PER_FRAME: usize = 6;
 
 // ---------------------------------------------------------------------------
 // Loaded Texture Helper
 // ---------------------------------------------------------------------------
 
+#[derive(Clone)]
 struct LoadedTexture {
-    handle: egui::TextureHandle,
+    handle: TextureHandle,
     size: Vec2,
+    /// Alpha channel (only kept for art pictures, used for click hit-testing)
+    alpha: Option<Arc<Vec<u8>>>,
+    px: [usize; 2],
+}
+
+fn decode_texture(
+    ctx: &egui::Context,
+    name: &str,
+    path: &Path,
+    keep_alpha: bool,
+) -> Result<LoadedTexture, String> {
+    let img = image::open(path).map_err(|e| format!("{:?}: {}", path, e))?;
+    let size = [img.width() as usize, img.height() as usize];
+    let rgba = img.to_rgba8().into_raw();
+    let alpha = if keep_alpha {
+        Some(Arc::new(rgba.chunks_exact(4).map(|p| p[3]).collect::<Vec<u8>>()))
+    } else {
+        None
+    };
+    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+    let handle = ctx.load_texture(name, color_image, TextureOptions::LINEAR);
+    Ok(LoadedTexture {
+        handle,
+        size: Vec2::new(size[0] as f32, size[1] as f32),
+        alpha,
+        px: size,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Small drawing helpers
+// ---------------------------------------------------------------------------
+
+/// Translucent white with plain (gamma-space) premultiplication, like the HTML prototype.
+/// (egui's `from_white_alpha` premultiplies in linear space and looks much brighter.)
+fn white_a(a: u8) -> Color32 {
+    Color32::from_rgba_premultiplied(a, a, a, a)
+}
+
+fn rgb(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgba_premultiplied(
+        l(a.r(), b.r()),
+        l(a.g(), b.g()),
+        l(a.b(), b.b()),
+        l(a.a(), b.a()),
+    )
+}
+
+fn rounded_rect_points(rect: Rect, r: f32, seg: usize) -> Vec<Pos2> {
+    let r = r.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+    let corners = [
+        (Pos2::new(rect.left() + r, rect.top() + r), std::f32::consts::PI),
+        (Pos2::new(rect.right() - r, rect.top() + r), std::f32::consts::PI * 1.5),
+        (Pos2::new(rect.right() - r, rect.bottom() - r), 0.0),
+        (Pos2::new(rect.left() + r, rect.bottom() - r), std::f32::consts::FRAC_PI_2),
+    ];
+    let mut pts = Vec::new();
+    for (c, start) in corners {
+        for i in 0..=seg {
+            let a = start + std::f32::consts::FRAC_PI_2 * (i as f32 / seg as f32);
+            pts.push(Pos2::new(c.x + r * a.cos(), c.y + r * a.sin()));
+        }
+    }
+    pts
+}
+
+/// Rounded rectangle filled with a vertical gradient.
+fn paint_gradient_rounded(painter: &egui::Painter, rect: Rect, radius: f32, top: Color32, bottom: Color32) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let pts = rounded_rect_points(rect, radius, 6);
+    let h = rect.height().max(1.0);
+    let col = |p: Pos2| lerp_color(top, bottom, ((p.y - rect.top()) / h).clamp(0.0, 1.0));
+    let mut mesh = egui::Mesh::default();
+    let center = rect.center();
+    mesh.vertices.push(epaint::Vertex { pos: center, uv: epaint::WHITE_UV, color: col(center) });
+    for p in &pts {
+        mesh.vertices.push(epaint::Vertex { pos: *p, uv: epaint::WHITE_UV, color: col(*p) });
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        mesh.indices.extend_from_slice(&[0, 1 + i, 1 + (i + 1) % n]);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+fn paint_image(painter: &egui::Painter, tex: &LoadedTexture, rect: Rect, tint: Color32) {
+    painter.image(
+        tex.handle.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        tint,
+    );
+}
+
+/// CSS `object-fit: cover; object-position: top`.
+fn paint_image_cover_top(painter: &egui::Painter, tex: &LoadedTexture, rect: Rect) {
+    let img_aspect = tex.size.x / tex.size.y.max(1.0);
+    let box_aspect = rect.width() / rect.height().max(1.0);
+    let uv = if img_aspect > box_aspect {
+        // image is wider: crop left/right
+        let vis = box_aspect / img_aspect;
+        Rect::from_min_max(Pos2::new((1.0 - vis) / 2.0, 0.0), Pos2::new((1.0 + vis) / 2.0, 1.0))
+    } else {
+        // image is taller: crop bottom
+        let vis = img_aspect / box_aspect;
+        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, vis))
+    };
+    painter.image(tex.handle.id(), rect, uv, Color32::WHITE);
+}
+
+/// CSS `object-fit: contain`.
+fn contain_rect(outer: Rect, content: Vec2) -> Rect {
+    let aspect = content.x / content.y.max(1.0);
+    let mut size = outer.size();
+    if size.x / size.y.max(1.0) > aspect {
+        size.x = size.y * aspect;
+    } else {
+        size.y = size.x / aspect;
+    }
+    Rect::from_center_size(outer.center(), size)
+}
+
+fn text_outlined(
+    painter: &egui::Painter,
+    pos: Pos2,
+    anchor: Align2,
+    text: &str,
+    font: FontId,
+    fill: Color32,
+    outline: Color32,
+    w: f32,
+) {
+    const DIRS: [(f32, f32); 8] = [
+        (-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (-1.0, 0.0),
+        (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0),
+    ];
+    let font = bold_font(font.size);
+    for (dx, dy) in DIRS {
+        painter.text(pos + Vec2::new(dx * w, dy * w), anchor, text, font.clone(), outline);
+    }
+    painter.text(pos, anchor, text, font, fill);
+}
+
+/// Bold text: real Fredoka Bold when installed, otherwise pseudo-bold (two passes half a pixel apart).
+fn text_bold(painter: &egui::Painter, pos: Pos2, anchor: Align2, text: &str, font: FontId, color: Color32) {
+    let font = bold_font(font.size);
+    if !BOLD_LOADED.load(Ordering::Relaxed) {
+        painter.text(pos + Vec2::new(0.5, 0.0), anchor, text, font.clone(), color);
+    }
+    painter.text(pos, anchor, text, font, color);
+}
+
+fn heart_points(rect: Rect) -> Vec<Pos2> {
+    let mut pts = Vec::new();
+    let n = 48;
+    for i in 0..n {
+        let t = i as f32 / n as f32 * std::f32::consts::TAU;
+        let x = 16.0 * t.sin().powi(3);
+        let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+        pts.push(Pos2::new(
+            rect.center().x + x / 34.0 * rect.width(),
+            rect.center().y - (y + 1.5) / 30.0 * rect.height() * 0.95,
+        ));
+    }
+    pts
+}
+
+fn uv_px(tex: &LoadedTexture, x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
+    Rect::from_min_max(
+        Pos2::new(x0 / tex.size.x, y0 / tex.size.y),
+        Pos2::new(x1 / tex.size.x, y1 / tex.size.y),
+    )
+}
+
+/// Horizontal 3-slice of the pixel region `src = [x, y, w, h]` of `tex`.
+/// The rounded end caps keep their proportions (they scale with the height), the middle stretches.
+fn paint_hslice(painter: &egui::Painter, tex: &LoadedTexture, src: [f32; 4], cap_px: f32, rect: Rect, tint: Color32) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let (x0, y0, x1, y1) = (src[0], src[1], src[0] + src[2], src[1] + src[3]);
+    let scale = rect.height() / src[3].max(1.0);
+    let cap_d = (cap_px * scale).min(rect.width() / 2.0);
+    let id = tex.handle.id();
+    let l = Rect::from_min_max(rect.min, Pos2::new(rect.left() + cap_d, rect.bottom()));
+    let m = Rect::from_min_max(Pos2::new(rect.left() + cap_d, rect.top()), Pos2::new(rect.right() - cap_d, rect.bottom()));
+    let r = Rect::from_min_max(Pos2::new(rect.right() - cap_d, rect.top()), rect.max);
+    painter.image(id, l, uv_px(tex, x0, y0, x0 + cap_px, y1), tint);
+    painter.image(id, m, uv_px(tex, x0 + cap_px, y0, x1 - cap_px, y1), tint);
+    painter.image(id, r, uv_px(tex, x1 - cap_px, y0, x1, y1), tint);
+}
+
+/// Classic 9-slice: `m = [left, top, right, bottom]` margins in source pixels, drawn 1:1.
+fn paint_nine_slice(painter: &egui::Painter, tex: &LoadedTexture, rect: Rect, m: [f32; 4], tint: Color32) {
+    let (w, h) = (tex.size.x, tex.size.y);
+    let ml = m[0].min(rect.width() / 2.0);
+    let mr = m[2].min(rect.width() / 2.0);
+    let mt = m[1].min(rect.height() / 2.0);
+    let mb = m[3].min(rect.height() / 2.0);
+    let xs = [rect.left(), rect.left() + ml, rect.right() - mr, rect.right()];
+    let ys = [rect.top(), rect.top() + mt, rect.bottom() - mb, rect.bottom()];
+    let us = [0.0, m[0], w - m[2], w];
+    let vs = [0.0, m[1], h - m[3], h];
+    for j in 0..3 {
+        for i in 0..3 {
+            let dst = Rect::from_min_max(Pos2::new(xs[i], ys[j]), Pos2::new(xs[i + 1], ys[j + 1]));
+            if dst.width() <= 0.0 || dst.height() <= 0.0 {
+                continue;
+            }
+            painter.image(tex.handle.id(), dst, uv_px(tex, us[i], vs[j], us[i + 1], vs[j + 1]), tint);
+        }
+    }
+}
+
+// Source regions inside your HUD sprites (pixels)
+/// bar_bg.png holds three stacked capsules: [x, y, w, h]
+const BAR_BG_NAME: [f32; 4] = [0.0, 0.0, 41.0, 24.0];
+const BAR_BG_CLIMAX: [f32; 4] = [0.0, 27.0, 41.0, 12.0];
+const BAR_BG_EXP: [f32; 4] = [0.0, 42.0, 41.0, 18.0];
+/// bottom_panel_bg.png 9-slice margins [left, top, right, bottom]
+const PANEL_SLICE: [f32; 4] = [12.0, 16.0, 12.0, 12.0];
+
+fn fallback_bar(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
+    paint_gradient_rounded(painter, rect, rect.height() / 2.0, top, bottom);
+}
+
+fn star_points(center: Pos2, r: f32) -> Vec<Pos2> {
+    let mut pts = Vec::new();
+    for i in 0..10 {
+        let ang = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+        let rad = if i % 2 == 0 { r } else { r * 0.45 };
+        pts.push(Pos2::new(center.x + rad * ang.cos(), center.y + rad * ang.sin()));
+    }
+    pts
+}
+
+// ---------------------------------------------------------------------------
+// Light-weight snapshot of a character for the thumbnail grid
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct CardData {
+    id: u64,
+    name: String,
+    tier: Option<u64>,
+    rarity: u64,
+    thumb_file: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -26,15 +392,24 @@ struct LoadedTexture {
 pub struct MoeGalleryApp {
     // Data
     characters: Vec<CharacterEntry>,
-    search_query: String,
     selected_id: Option<u64>,
+    filter: Category,
     mode: Mode,
-    cur_level: usize,
+    /// Art level shown in Art mode (1..=5)
+    art_level: usize,
+    /// Animation button shown in Spine mode (1..=3)
+    anim_slot: usize,
     log_messages: Vec<String>,
     base_dir: PathBuf,
 
-    // Art viewer
-    texture_cache: HashMap<String, Option<LoadedTexture>>,
+    // Textures
+    ui_cache: HashMap<String, Option<LoadedTexture>>,
+    thumb_cache: HashMap<String, Option<LoadedTexture>>,
+    art_cache: HashMap<String, Option<LoadedTexture>>,
+    thumb_loads_this_frame: usize,
+
+    // Art click feedback
+    click_until: Option<Instant>,
 
     // Spine runtime
     active_spine_id: Option<u64>,
@@ -44,6 +419,12 @@ pub struct MoeGalleryApp {
     // Camera (zoom + pan) — shared for both Art and Spine modes
     cam_zoom: f32,
     cam_offset: Vec2,
+
+    // Misc UI
+    toast: Option<(String, Instant)>,
+
+    // Audio hooks (silent for now)
+    pub audio: AudioManager,
 }
 
 impl MoeGalleryApp {
@@ -53,26 +434,42 @@ impl MoeGalleryApp {
 
         let mut app = Self {
             characters,
-            search_query: String::new(),
             selected_id: None,
+            filter: Category::Event,
             mode: Mode::Art,
-            cur_level: 1,
+            art_level: 1,
+            anim_slot: 1,
             log_messages: load_log,
             base_dir,
-            texture_cache: HashMap::new(),
+            ui_cache: HashMap::new(),
+            thumb_cache: HashMap::new(),
+            art_cache: HashMap::new(),
+            thumb_loads_this_frame: 0,
+            click_until: None,
             active_spine_id: None,
             spine_instance: None,
             last_frame_time: Instant::now(),
             cam_zoom: 1.0,
             cam_offset: Vec2::ZERO,
+            toast: None,
+            audio: AudioManager::new(),
         };
 
+        setup_fonts(&cc.egui_ctx, &app.base_dir);
         app.setup_theme(&cc.egui_ctx);
         app.log("Moe Gallery Native Client initialized.");
+        app.audio.emit(UiEvent::AppStarted);
 
-        // Select the first character (shows Art L1 by default)
-        if let Some(first_id) = app.characters.first().map(|c| c.id) {
-            app.select_character(first_id, &cc.egui_ctx);
+        // Start on the Event tab (like the prototype); fall back to whichever tab has characters.
+        let first = app
+            .characters
+            .iter()
+            .find(|c| c.category == app.filter)
+            .or_else(|| app.characters.first())
+            .map(|c| (c.id, c.category));
+        if let Some((id, cat)) = first {
+            app.filter = cat;
+            app.select_character(id);
         }
 
         app
@@ -92,11 +489,15 @@ impl MoeGalleryApp {
         let text = self.log_messages.join("\n");
         match Clipboard::new() {
             Ok(mut cb) => match cb.set_text(text) {
-                Ok(_) => self.log("Copied log to clipboard!"),
+                Ok(_) => self.show_toast("Log copied to clipboard"),
                 Err(e) => self.log(format!("Failed to copy: {}", e)),
             },
             Err(e) => self.log(format!("Clipboard unavailable: {}", e)),
         }
+    }
+
+    fn show_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), Instant::now()));
     }
 
     // -----------------------------------------------------------------------
@@ -105,36 +506,120 @@ impl MoeGalleryApp {
 
     fn setup_theme(&self, ctx: &egui::Context) {
         let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = Color32::from_rgb(0x21, 0x19, 0x30);
+        visuals.panel_fill = Color32::TRANSPARENT;
         visuals.window_fill = Color32::from_rgb(0x15, 0x11, 0x1f);
-        visuals.faint_bg_color = Color32::from_rgb(0x2c, 0x21, 0x41);
-        visuals.extreme_bg_color = Color32::from_rgb(0x15, 0x11, 0x1f);
-        visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(0x21, 0x19, 0x30);
-        visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(0xec, 0xe6, 0xf5);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x2c, 0x21, 0x41);
-        visuals.widgets.inactive.fg_stroke.color = Color32::from_rgb(0xa9, 0x9e, 0xc4);
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(0x8a, 0x5c, 0xff);
-        visuals.widgets.hovered.fg_stroke.color = Color32::WHITE;
-        visuals.widgets.active.bg_fill = Color32::from_rgb(0xff, 0x5c, 0x8a);
-        visuals.widgets.active.fg_stroke.color = Color32::WHITE;
+        visuals.widgets.noninteractive.fg_stroke.color = Color32::WHITE;
+        visuals.selection.bg_fill = Color32::from_rgb(0xe8, 0x3e, 0x93);
         ctx.set_visuals(visuals);
+    }
+
+    // -----------------------------------------------------------------------
+    // Texture access
+    // -----------------------------------------------------------------------
+
+    fn ui_tex(&mut self, ctx: &egui::Context, file: &str) -> Option<LoadedTexture> {
+        if let Some(c) = self.ui_cache.get(file) {
+            return c.clone();
+        }
+        let path = self.base_dir.join(UI_DIR).join(file);
+        let loaded = if path.exists() {
+            decode_texture(ctx, &format!("ui_{}", file), &path, false).ok()
+        } else {
+            None
+        };
+        self.ui_cache.insert(file.to_string(), loaded.clone());
+        loaded
+    }
+
+    /// First existing sprite of several candidate file names.
+    fn ui_tex_any(&mut self, ctx: &egui::Context, files: &[&str]) -> Option<LoadedTexture> {
+        for f in files {
+            if let Some(t) = self.ui_tex(ctx, f) {
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    fn thumb_tex(&mut self, ctx: &egui::Context, dir: &str, file: &str) -> Option<LoadedTexture> {
+        let key = format!("{}/{}", dir, file);
+        if let Some(c) = self.thumb_cache.get(&key) {
+            return c.clone();
+        }
+        if self.thumb_loads_this_frame >= MAX_THUMB_LOADS_PER_FRAME {
+            ctx.request_repaint();
+            return None;
+        }
+        self.thumb_loads_this_frame += 1;
+        let path = self.base_dir.join(dir).join(file);
+        let loaded = if path.exists() {
+            decode_texture(ctx, &format!("thm_{}", key), &path, false).ok()
+        } else {
+            None
+        };
+        self.thumb_cache.insert(key, loaded.clone());
+        loaded
+    }
+
+    fn art_tex(&mut self, ctx: &egui::Context, folder: &str, file: &str) -> Option<LoadedTexture> {
+        let key = format!("{}/{}", folder, file);
+        if let Some(c) = self.art_cache.get(&key) {
+            return c.clone();
+        }
+        let path = self.base_dir.join(ART_DIR).join(folder).join(file);
+        let loaded = if path.exists() {
+            match decode_texture(ctx, &format!("art_{}", key), &path, true) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    self.log(format!("Failed to load image {}", e));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        self.art_cache.insert(key, loaded.clone());
+        loaded
     }
 
     // -----------------------------------------------------------------------
     // Character Selection
     // -----------------------------------------------------------------------
 
-    fn select_character(&mut self, id: u64, ctx: &egui::Context) {
+    fn select_character(&mut self, id: u64) {
         self.selected_id = Some(id);
-        // Always start on Art Level 1 when selecting a new character
+        // Always start on Art level 1 when selecting a new character
         self.mode = Mode::Art;
-        self.cur_level = 1;
+        self.anim_slot = 1;
+        self.click_until = None;
         self.reset_camera();
+        // Art pictures only matter for the current character
+        self.art_cache.clear();
+        // Spine data only for the current character
+        if self.active_spine_id != Some(id) {
+            self.spine_instance = None;
+            self.active_spine_id = None;
+        }
 
         if let Some(entry) = self.characters.iter().find(|c| c.id == id).cloned() {
+            self.art_level = entry.art_info.levels.first().map(|l| l.level).unwrap_or(1);
             self.log(format!("Selected: {} (ID: {})", entry.name, id));
-            // Load spine in background so it's ready when user switches to Animation tab
-            self.load_spine_character(&entry, ctx);
+        }
+        self.audio.emit(UiEvent::CharacterSelected { id });
+    }
+
+    fn selected_entry(&self) -> Option<CharacterEntry> {
+        self.selected_id
+            .and_then(|id| self.characters.iter().find(|c| c.id == id).cloned())
+    }
+
+    fn set_art_level(&mut self, level: usize) {
+        self.mode = Mode::Art;
+        self.art_level = level;
+        self.click_until = None;
+        self.reset_camera();
+        if let Some(id) = self.selected_id {
+            self.audio.emit(UiEvent::ArtLevelSelected { id, level });
         }
     }
 
@@ -147,14 +632,17 @@ impl MoeGalleryApp {
         self.cam_offset = Vec2::ZERO;
     }
 
+    fn adjust_zoom(&mut self, factor: f32) {
+        self.cam_zoom = (self.cam_zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+    }
+
     // -----------------------------------------------------------------------
     // Spine Runtime
     // -----------------------------------------------------------------------
 
-    fn load_spine_character(&mut self, entry: &CharacterEntry, ctx: &egui::Context) {
+    fn load_spine_character(&mut self, entry: &CharacterEntry, ctx: &egui::Context) -> bool {
         if self.active_spine_id == Some(entry.id) && self.spine_instance.is_some() {
-            self.play_spine_level();
-            return;
+            return true;
         }
 
         let sm = match entry.spine_meta {
@@ -162,7 +650,7 @@ impl MoeGalleryApp {
             None => {
                 self.spine_instance = None;
                 self.active_spine_id = None;
-                return;
+                return false;
             }
         };
 
@@ -174,7 +662,7 @@ impl MoeGalleryApp {
                 self.log(format!("Cannot read skeleton: {}", e));
                 self.spine_instance = None;
                 self.active_spine_id = None;
-                return;
+                return false;
             }
         };
 
@@ -184,7 +672,7 @@ impl MoeGalleryApp {
                 self.log(format!("Cannot read atlas: {}", e));
                 self.spine_instance = None;
                 self.active_spine_id = None;
-                return;
+                return false;
             }
         };
 
@@ -195,7 +683,7 @@ impl MoeGalleryApp {
                 self.log("Failed to parse Spine skeleton.");
                 self.spine_instance = None;
                 self.active_spine_id = None;
-                return;
+                return false;
             }
         };
 
@@ -225,169 +713,1014 @@ impl MoeGalleryApp {
         let instance = SpineInstance::new(skeleton, atlas, textures);
         self.active_spine_id = Some(entry.id);
         self.spine_instance = Some(instance);
-        self.play_spine_level();
+        true
     }
 
-    fn play_spine_level(&mut self) {
-        let target_lv = self.cur_level;
-        let want_anim = if let Some(ref inst) = self.spine_instance {
-            let anim_names = &inst.skeleton.animation_names;
-            let re_pattern = format!(r"(?i)lv{}", target_lv);
-            let re = Regex::new(&re_pattern).ok();
+    /// Animation name for a left-strip slot (1..=3): the one containing `lv<slot>`.
+    fn animation_for_slot(anims: &[String], slot: usize) -> Option<String> {
+        let re = Regex::new(&format!(r"(?i)lv{}", slot)).ok();
+        anims
+            .iter()
+            .find(|nm| re.as_ref().map_or(false, |r| r.is_match(nm)))
+            .or_else(|| {
+                if slot == 1 {
+                    let re_fallback = Regex::new(r"(?i)lv1|idle|loop|stand").ok();
+                    anims
+                        .iter()
+                        .find(|nm| re_fallback.as_ref().map_or(false, |r| r.is_match(nm)))
+                        .or_else(|| anims.first())
+                } else {
+                    None
+                }
+            })
+            .cloned()
+    }
 
-            anim_names
-                .iter()
-                .find(|nm| re.as_ref().map_or(false, |r| r.is_match(nm)))
-                .or_else(|| {
-                    if target_lv == 1 {
-                        let re_fallback = Regex::new(r"(?i)lv1|idle|loop|stand").ok();
-                        anim_names
-                            .iter()
-                            .find(|nm| re_fallback.as_ref().map_or(false, |r| r.is_match(nm)))
-                    } else {
-                        None
-                    }
-                })
-                .or_else(|| anim_names.first())
-                .cloned()
-        } else {
-            None
+    fn play_animation_slot(&mut self, slot: usize, ctx: &egui::Context) {
+        let entry = match self.selected_entry() {
+            Some(e) => e,
+            None => return,
         };
-
-        if let Some(name) = want_anim {
-            if let Some(ref mut inst) = self.spine_instance {
-                inst.set_animation(&name);
-            }
-            self.log(format!("Playing animation: {}", name));
-        }
-    }
-
-    fn set_level(&mut self, lv: usize) {
-        self.cur_level = lv;
-        if self.mode == Mode::Spine {
-            self.play_spine_level();
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Art Image Loader (with caching)
-    // -----------------------------------------------------------------------
-
-    fn get_art_image(
-        &mut self,
-        ctx: &egui::Context,
-        folder: &str,
-        level: usize,
-    ) -> Option<LoadedTexture> {
-        let key = format!("art_{}_L{}", folder, level);
-
-        if let Some(cached) = self.texture_cache.get(&key) {
-            return cached.as_ref().map(|t| LoadedTexture {
-                handle: t.handle.clone(),
-                size: t.size,
-            });
-        }
-
-        let img_path = self
-            .base_dir
-            .join(ART_DIR)
-            .join(folder)
-            .join(format!("L{}.png", level));
-
-        if !img_path.exists() {
-            self.texture_cache.insert(key, None);
-            return None;
-        }
-
-        match image::open(&img_path) {
-            Ok(img) => {
-                let w = img.width() as f32;
-                let h = img.height() as f32;
-                let size = [img.width() as usize, img.height() as usize];
-                let rgba = img.to_rgba8().into_raw();
-                let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                let handle = ctx.load_texture(
-                    format!("art_{}_L{}", folder, level),
-                    color_image,
-                    TextureOptions::LINEAR,
-                );
-                let loaded = LoadedTexture {
-                    handle,
-                    size: Vec2::new(w, h),
-                };
-                self.texture_cache.insert(
-                    key,
-                    Some(LoadedTexture {
-                        handle: loaded.handle.clone(),
-                        size: loaded.size,
-                    }),
-                );
-                Some(loaded)
-            }
-            Err(e) => {
-                self.log(format!("Failed to load image {:?}: {}", img_path, e));
-                self.texture_cache.insert(key, None);
-                None
-            }
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Render: Art viewport (with zoom + pan)
-    // -----------------------------------------------------------------------
-
-    fn render_art(&mut self, ui: &mut egui::Ui, viewport_rect: Rect, char_entry: &CharacterEntry) {
-        let level = self.cur_level;
-
-        let art_tex = if let Some(ref folder) = char_entry.art_folder.clone() {
-            self.get_art_image(ui.ctx(), folder, level)
-        } else {
-            None
+        let name = match Self::animation_for_slot(&entry.animations, slot) {
+            Some(n) => n,
+            None => return,
         };
+        if !self.load_spine_character(&entry, ctx) {
+            return;
+        }
+        self.mode = Mode::Spine;
+        self.anim_slot = slot;
+        self.reset_camera();
+        if let Some(ref mut inst) = self.spine_instance {
+            inst.set_animation(&name);
+        }
+        self.log(format!("Playing animation: {}", name));
+        self.audio.emit(UiEvent::AnimationSelected { id: entry.id, slot, name });
+    }
 
-        let painter = ui.painter().with_clip_rect(viewport_rect);
+    // -----------------------------------------------------------------------
+    // Background
+    // -----------------------------------------------------------------------
 
-        if let Some(tex) = art_tex {
-            let aspect = tex.size.x / tex.size.y.max(1.0);
-            let avail = viewport_rect.size();
+    fn paint_background(&mut self, ctx: &egui::Context) {
+        let screen = ctx.screen_rect();
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        // fallback gradient (#f3a684 -> #ea9188 -> #df5b93 -> #b61d79 -> #5e0842)
+        let stops = [
+            (0.0, rgb(0xf3a684)),
+            (0.28, rgb(0xea9188)),
+            (0.58, rgb(0xdf5b93)),
+            (0.82, rgb(0xb61d79)),
+            (1.0, rgb(0x5e0842)),
+        ];
+        let mut mesh = egui::Mesh::default();
+        for (t, c) in stops {
+            let y = screen.top() + screen.height() * t;
+            mesh.vertices.push(epaint::Vertex { pos: Pos2::new(screen.left(), y), uv: epaint::WHITE_UV, color: c });
+            mesh.vertices.push(epaint::Vertex { pos: Pos2::new(screen.right(), y), uv: epaint::WHITE_UV, color: c });
+        }
+        for i in 0..(stops.len() as u32 - 1) {
+            let b = i * 2;
+            mesh.indices.extend_from_slice(&[b, b + 1, b + 2, b + 1, b + 3, b + 2]);
+        }
+        painter.add(Shape::mesh(mesh));
+        if let Some(t) = self.ui_tex(ctx, "rubbing_bg.png") {
+            paint_image(&painter, &t, screen, Color32::WHITE);
+        }
+    }
 
-            // Fit image to viewport (no zoom yet)
-            let mut base_size = avail;
-            if base_size.x / base_size.y > aspect {
-                base_size.x = base_size.y * aspect;
-            } else {
-                base_size.y = base_size.x / aspect;
-            }
+    // -----------------------------------------------------------------------
+    // Sidebar
+    // -----------------------------------------------------------------------
 
-            // Apply zoom and pan
-            let draw_size = base_size * self.cam_zoom;
-            let center = viewport_rect.center() + self.cam_offset;
-            let img_rect = Rect::from_center_size(center, draw_size);
-
-            painter.image(
-                tex.handle.id(),
-                img_rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+    fn draw_sidebar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let panel = ui.max_rect();
+        // my-1.5 ml-1.5 (6px) rounded-xl, 2.5px white border
+        let book = Rect::from_min_max(
+            Pos2::new(panel.left() + 6.0, panel.top() + 6.0),
+            Pos2::new(panel.right(), panel.bottom() - 6.0),
+        );
+        let painter = ui.painter().clone();
+        painter.rect_filled(book.translate(Vec2::new(0.0, 3.0)).expand(2.0), 14.0, Color32::from_black_alpha(70));
+        painter.rect_filled(book.expand(2.5), 14.0, white_a(245));
+        painter.rect_filled(book, 12.0, rgb(0xf7c2b0));
+        if let Some(t) = self.ui_tex(ctx, "bg-moe-book.png") {
+            // CSS: background-size: 130% auto; background-position: 73% 40%; no-repeat
+            let w = book.width() * 1.3;
+            let h = w * t.size.y / t.size.x.max(1.0);
+            let x = book.left() + (book.width() - w) * 0.73;
+            let y = book.top() + (book.height() - h) * 0.40;
+            paint_image(
+                &painter.with_clip_rect(book),
+                &t,
+                Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)),
                 Color32::WHITE,
             );
-        } else if char_entry.art_folder.is_none() {
+        }
+
+        let inner = book.shrink2(Vec2::new(8.0, 8.0));
+        ui.allocate_ui_at_rect(inner, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+
+            // ---- tabs ----
+            let tab_w = (ui.available_width() - 12.0) / 3.0;
+            let tabs = [
+                (Category::Free, "menu_Free.png", "F"),
+                (Category::Event, "menu_Event.png", "E"),
+                (Category::Premium, "menu_Premium.png", "P"),
+            ];
+            ui.horizontal(|ui| {
+                for (cat, icon, letter) in tabs {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 44.0), Sense::click());
+                    let active = self.filter == cat;
+                    let tint = if active {
+                        Color32::from_gray(140)
+                    } else if resp.hovered() {
+                        Color32::from_gray(255)
+                    } else {
+                        Color32::from_gray(235)
+                    };
+                    let p = ui.painter_at(rect.expand(1.0));
+                    let rect = if active {
+                        Rect::from_center_size(rect.center() + Vec2::new(0.0, 1.0), rect.size() * 0.98)
+                    } else if resp.hovered() {
+                        rect.translate(Vec2::new(0.0, -1.0))
+                    } else {
+                        rect
+                    };
+                    match self.ui_tex_any(ctx, &["btn_MoetanGroup_2.png", "btn_MoetanGroup.png"]) {
+                        Some(t) => paint_image(&p, &t, rect, tint),
+                        None => {
+                            p.rect_filled(rect, 10.0, rgb(0x4e1717));
+                            paint_gradient_rounded(
+                                &p,
+                                rect.shrink(3.0),
+                                8.0,
+                                lerp_color(rgb(0xdc5c96), Color32::BLACK, if active { 0.35 } else { 0.0 }),
+                                lerp_color(rgb(0x9b2266), Color32::BLACK, if active { 0.35 } else { 0.0 }),
+                            );
+                        }
+                    }
+                    let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(32.0));
+                    match self.ui_tex(ctx, icon) {
+                        Some(t) => paint_image(&p, &t, icon_rect, Color32::WHITE),
+                        None => {
+                            text_bold(&p, rect.center(), Align2::CENTER_CENTER, letter, FontId::proportional(18.0), Color32::WHITE);
+                        }
+                    }
+                    if resp.clicked() && self.filter != cat {
+                        self.filter = cat;
+                        self.audio.emit(UiEvent::GalleryTabChanged);
+                    }
+                }
+            });
+
+            // ---- collection counter ----
+            let total = self.characters.len();
+            let in_tab = self.characters.iter().filter(|c| c.category == self.filter).count();
+            let (brect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 6.0, 32.0), Sense::hover());
+            let bp = ui.painter_at(brect);
+            paint_gradient_rounded(&bp, brect, 6.0, rgb(0xff3d9e), rgb(0xe11d82));
+            // 2px borders: light top, dark bottom
+            let top_line = Rect::from_min_size(Pos2::new(brect.left() + 4.0, brect.top()), Vec2::new(brect.width() - 8.0, 2.0));
+            let bot_line = Rect::from_min_size(Pos2::new(brect.left() + 4.0, brect.bottom() - 2.0), Vec2::new(brect.width() - 8.0, 2.0));
+            bp.rect_filled(top_line, 1.0, rgb(0xff99cc));
+            bp.rect_filled(bot_line, 1.0, rgb(0x9e0b56));
+            let shadow = Color32::from_rgba_premultiplied(60, 0, 30, 217);
+            for (txt, pos, anchor, size) in [
+                ("Collection :".to_string(), Pos2::new(brect.left() + 12.0, brect.center().y), Align2::LEFT_CENTER, 13.0),
+                (format!("{} / {}", in_tab, total), Pos2::new(brect.right() - 12.0, brect.center().y), Align2::RIGHT_CENTER, 14.0),
+            ] {
+                bp.text(pos + Vec2::new(0.0, 1.0), anchor, &txt, bold_font(size), shadow);
+                bp.text(pos, anchor, &txt, bold_font(size), Color32::WHITE);
+            }
+
+            // ---- grid ----
+            let cards: Vec<CardData> = self
+                .characters
+                .iter()
+                .filter(|c| c.category == self.filter)
+                .map(|c| CardData {
+                    id: c.id,
+                    name: c.name.clone(),
+                    tier: c.tier,
+                    rarity: c.rarity.unwrap_or(1).clamp(1, 5),
+                    thumb_file: c.thumb_file.clone(),
+                })
+                .collect();
+
+            let gap = 4.0;
+            ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
+            let card_w = ((ui.available_width() - 14.0 - gap * 2.0) / 3.0).floor().max(40.0);
+            let card_h = (card_w / THUMB_ASPECT).round();
+            let rows = (cards.len() + 2) / 3;
+
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show_rows(ui, card_h, rows, |ui, range| {
+                    for row in range {
+                        ui.horizontal(|ui| {
+                            for card in cards.iter().skip(row * 3).take(3) {
+                                let selected = self.selected_id == Some(card.id);
+                                if self.draw_card(ui, ctx, card, Vec2::new(card_w, card_h), selected) {
+                                    self.select_character(card.id);
+                                }
+                            }
+                        });
+                    }
+                });
+        });
+    }
+
+    /// One thumbnail card. Returns true when clicked.
+    fn draw_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        card: &CardData,
+        size: Vec2,
+        selected: bool,
+    ) -> bool {
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        if !ui.is_rect_visible(rect) {
+            return resp.clicked();
+        }
+        let painter = ui.painter_at(rect);
+
+        // z0: card background
+        let bg_file = if selected { "gallery_thm_bg_select_1.png" } else { "gallery_thm_bg.png" };
+        match self.ui_tex(ctx, bg_file) {
+            Some(t) => paint_image(&painter, &t, rect, Color32::WHITE),
+            None => {
+                let (a, b) = if selected {
+                    (rgb(0x5f4216), rgb(0xe39e38))
+                } else {
+                    (rgb(0x56103b), rgb(0xe83f96))
+                };
+                paint_gradient_rounded(&painter, rect, 10.0, a, b);
+            }
+        }
+
+        // z10: portrait (2px border, 18px bottom margin)
+        let inner = Rect::from_min_max(
+            Pos2::new(rect.left() + 2.0, rect.top() + 2.0),
+            Pos2::new(rect.right() - 2.0, rect.bottom() - 18.0),
+        );
+        let thumb = match card.thumb_file {
+            Some(ref f) => self.thumb_tex(ctx, THM_DIR, f),
+            None => None,
+        };
+        match thumb {
+            Some(t) => paint_image_cover_top(&painter.with_clip_rect(inner), &t, inner),
+            None => {
+                paint_gradient_rounded(&painter, inner, 8.0, rgb(0x7a2a5a), rgb(0x3a0f2c));
+                painter.text(
+                    inner.center(),
+                    Align2::CENTER_CENTER,
+                    format!("#{}", card.id),
+                    FontId::proportional(14.0),
+                    white_a(150),
+                );
+            }
+        }
+
+        // z15: gold selection frame
+        if selected {
+            if let Some(t) = self.ui_tex(ctx, "gallery_thm_bg_select_2.png") {
+                paint_image(&painter, &t, rect, Color32::WHITE);
+            } else {
+                // simple gold frame made of four bars
+                let c = rgb(0xf7df63);
+                let w = 3.0;
+                painter.rect_filled(Rect::from_min_size(rect.min, Vec2::new(rect.width(), w)), 0.0, c);
+                painter.rect_filled(Rect::from_min_size(Pos2::new(rect.left(), rect.bottom() - w), Vec2::new(rect.width(), w)), 0.0, c);
+                painter.rect_filled(Rect::from_min_size(rect.min, Vec2::new(w, rect.height())), 0.0, c);
+                painter.rect_filled(Rect::from_min_size(Pos2::new(rect.right() - w, rect.top()), Vec2::new(w, rect.height())), 0.0, c);
+            }
+        }
+
+        // z20: roman numeral (tier) + stars (rarity)
+        if let Some(tier) = card.tier {
+            let rp = Pos2::new(rect.left() + 6.0, rect.bottom() - 2.0);
             painter.text(
-                viewport_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "No art folder indexed for this character",
-                FontId::proportional(16.0),
-                Color32::from_rgb(0xa9, 0x9e, 0xc4),
+                rp + Vec2::new(0.0, 2.0),
+                Align2::LEFT_BOTTOM,
+                roman_numeral(tier),
+                bold_font(ROMAN_FONT_SIZE),
+                Color32::from_black_alpha(150),
             );
-        } else {
-            painter.text(
-                viewport_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                format!("Art missing for Level {}", level),
-                FontId::proportional(16.0),
-                Color32::from_rgb(0xff, 0x5c, 0x8a),
+            text_outlined(
+                &painter,
+                Pos2::new(rect.left() + 6.0, rect.bottom() - 2.0),
+                Align2::LEFT_BOTTOM,
+                &roman_numeral(tier),
+                FontId::proportional(ROMAN_FONT_SIZE),
+                Color32::WHITE,
+                rgb(0x7c1147),
+                1.5,
             );
         }
+        let star_tex = self.ui_tex(ctx, "gallery_thm_star_on.png");
+        let mut x = rect.right() - 6.0 - THUMB_STAR_SIZE;
+        for _ in 0..card.rarity {
+            let r = Rect::from_min_size(
+                Pos2::new(x, rect.bottom() - 4.0 - THUMB_STAR_SIZE),
+                Vec2::splat(THUMB_STAR_SIZE),
+            );
+            match star_tex {
+                Some(ref t) => paint_image(&painter, t, r, Color32::WHITE),
+                None => {
+                    painter.add(Shape::convex_polygon(
+                        star_points(r.center(), THUMB_STAR_SIZE / 2.0),
+                        rgb(0xffbe2e),
+                        egui::Stroke::new(1.0_f32, rgb(0xfff3b0)),
+                    ));
+                }
+            }
+            x -= THUMB_STAR_SIZE + 1.0;
+        }
+
+        resp.on_hover_text(&card.name).clicked()
     }
+
+    // -----------------------------------------------------------------------
+    // Stage (art / spine) + overlays
+    // -----------------------------------------------------------------------
+
+    fn draw_stage(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let stage = ui.max_rect();
+        let entry = self.selected_entry();
+
+        // --- stage interaction (pan / zoom / click) ---
+        let resp = ui.interact(stage, Id::new("stage_area"), Sense::click_and_drag());
+        if resp.dragged() {
+            self.cam_offset += resp.drag_delta();
+        }
+        if resp.hovered() {
+            let (smooth, raw, pinch) = ctx.input(|i| (i.smooth_scroll_delta.y, i.raw_scroll_delta.y, i.zoom_delta()));
+            let scroll = if smooth.abs() > 0.001 { smooth } else { raw };
+            if scroll.abs() > 0.001 {
+                self.adjust_zoom((scroll * 0.004).exp());
+            } else if (pinch - 1.0).abs() > 0.001 {
+                self.adjust_zoom(pinch);
+            }
+        }
+
+        // ambient bokeh
+        let painter = ui.painter().with_clip_rect(stage);
+        painter.circle_filled(Pos2::new(stage.left() + stage.width() * 0.22, stage.top() + stage.height() * 0.12 + 72.0), 72.0, white_a(9));
+        painter.circle_filled(Pos2::new(stage.right() - stage.width() * 0.25, stage.top() + stage.height() * 0.38), 96.0, Color32::from_rgba_premultiplied(12, 9, 10, 12));
+        painter.circle_filled(Pos2::new(stage.left() + stage.width() * 0.35, stage.bottom() - stage.height() * 0.20), 80.0, Color32::from_rgba_premultiplied(8, 7, 6, 8));
+
+        // rig box: 92% width (max 740), 96% height, centred
+        let rig_w = (stage.width() * 0.92).min(740.0);
+        let rig_h = stage.height() * 0.96;
+        let rig = Rect::from_center_size(stage.center(), Vec2::new(rig_w, rig_h));
+
+        if let Some(ref entry) = entry {
+            match self.mode {
+                Mode::Art => self.draw_art(ui, ctx, &resp, stage, rig, entry),
+                Mode::Spine => {
+                    if let Some(ref inst) = self.spine_instance {
+                        inst.render_fit(ui, rig, stage, self.cam_zoom, self.cam_offset);
+                    } else {
+                        painter.text(
+                            stage.center(),
+                            Align2::CENTER_CENTER,
+                            "No Spine animation data available",
+                            FontId::proportional(16.0),
+                            white_a(200),
+                        );
+                    }
+                }
+            }
+        } else {
+            painter.text(
+                stage.center(),
+                Align2::CENTER_CENTER,
+                "Pick a character from the list",
+                FontId::proportional(16.0),
+                white_a(200),
+            );
+        }
+
+        self.draw_left_strip(ui, ctx, stage, entry.as_ref());
+        self.draw_right_strip(ui, ctx, stage, entry.as_ref());
+        self.draw_hud(ui, ctx, stage, entry.as_ref());
+        self.draw_toast(ui, stage);
+    }
+
+    fn draw_art(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        stage_resp: &egui::Response,
+        stage: Rect,
+        rig: Rect,
+        entry: &CharacterEntry,
+    ) {
+        let painter = ui.painter().with_clip_rect(stage);
+        let folder = match entry.art_folder {
+            Some(ref f) => f.clone(),
+            None => {
+                painter.text(
+                    stage.center(),
+                    Align2::CENTER_CENTER,
+                    "No art folder indexed for this character",
+                    FontId::proportional(16.0),
+                    white_a(200),
+                );
+                return;
+            }
+        };
+
+        let level = self.art_level;
+        let (base_file, click_file) = match entry.art_info.level(level) {
+            Some(l) => (l.base.clone(), l.click.clone()),
+            None => (format!("L{}.png", level), Some(format!("L{}_c.png", level))),
+        };
+
+        let base = self.art_tex(ctx, &folder, &base_file);
+        let click = match click_file {
+            Some(ref f) => self.art_tex(ctx, &folder, f),
+            None => None,
+        };
+
+        let base = match base {
+            Some(b) => b,
+            None => {
+                painter.text(
+                    stage.center(),
+                    Align2::CENTER_CENTER,
+                    format!("Art missing for Level {}", level),
+                    FontId::proportional(16.0),
+                    rgb(0xffd0e0),
+                );
+                return;
+            }
+        };
+
+        // click picture is shown for a short time
+        let flashing = self.click_until.map_or(false, |t| Instant::now() < t);
+        if let Some(t) = self.click_until {
+            if Instant::now() >= t {
+                self.click_until = None;
+            } else {
+                ctx.request_repaint_after(t - Instant::now());
+            }
+        }
+        let shown = if flashing { click.as_ref().unwrap_or(&base) } else { &base };
+
+        // fixed canvas so base / click pictures never jump around
+        let canvas = entry
+            .art_info
+            .canvas
+            .map(|c| Vec2::new(c[0], c[1]))
+            .unwrap_or(base.size);
+        let fit = contain_rect(rig, canvas);
+        let draw_rect = Rect::from_center_size(
+            fit.center() + self.cam_offset,
+            fit.size() * self.cam_zoom,
+        );
+        painter.image(
+            shown.handle.id(),
+            draw_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+
+        // click on the picture (ignore transparent pixels)
+        if stage_resp.clicked() {
+            if let Some(pos) = stage_resp.interact_pointer_pos() {
+                if draw_rect.contains(pos) {
+                    let u = (pos.x - draw_rect.left()) / draw_rect.width();
+                    let v = (pos.y - draw_rect.top()) / draw_rect.height();
+                    let opaque = match base.alpha {
+                        Some(ref a) => {
+                            let x = ((u * base.px[0] as f32) as usize).min(base.px[0].saturating_sub(1));
+                            let y = ((v * base.px[1] as f32) as usize).min(base.px[1].saturating_sub(1));
+                            a.get(y * base.px[0] + x).copied().unwrap_or(255) > 16
+                        }
+                        None => true,
+                    };
+                    if opaque && click.is_some() {
+                        self.click_until = Some(Instant::now() + CLICK_FLASH);
+                        ctx.request_repaint();
+                        self.audio.emit(UiEvent::ArtClicked { id: entry.id, level });
+                    }
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Round sprite button used by both strips
+    // -----------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn sprite_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        id: &str,
+        center: Pos2,
+        size: f32,
+        active: bool,
+        enabled: bool,
+        norm_file: &str,
+        act_file: &str,
+        label: &str,
+        glow: Color32,
+    ) -> bool {
+        let base_rect = Rect::from_center_size(center, Vec2::splat(size));
+        let resp = ui.interact(base_rect, Id::new(id), if enabled { Sense::click() } else { Sense::hover() });
+        let scale = if active { 1.13 } else if resp.hovered() && enabled { 1.08 } else { 1.0 };
+        let rect = Rect::from_center_size(center, Vec2::splat(size * scale));
+        let painter = ui.painter().clone();
+        let tint = if enabled { Color32::WHITE } else { white_a(90) };
+
+        let file = if active { act_file } else { norm_file };
+        match self.ui_tex(ctx, file) {
+            // the sprites already contain their own glow, so no extra halo
+            Some(t) => paint_image(&painter, &t, contain_rect(rect, t.size), tint),
+            None => {
+                if active {
+                    painter.circle_filled(center, size * 0.62, glow);
+                }
+                let r = rect.width() / 2.0 - 2.0;
+                painter.circle_filled(center, r + 3.0, if active { rgb(0xffc2dc) } else { rgb(0xff2e79) });
+                painter.circle_filled(center, r, if enabled { rgb(0xff5a96) } else { rgb(0x9a5a72) });
+                painter.circle_filled(center - Vec2::new(r * 0.25, r * 0.3), r * 0.45, white_a(70));
+                text_outlined(
+                    &painter,
+                    center,
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(size * 0.42),
+                    Color32::WHITE,
+                    rgb(0xaa2355),
+                    1.0,
+                );
+            }
+        }
+        enabled && resp.clicked()
+    }
+
+    // -----------------------------------------------------------------------
+    // Left strip: MT token + animation buttons
+    // -----------------------------------------------------------------------
+
+    fn draw_left_strip(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        stage: Rect,
+        entry: Option<&CharacterEntry>,
+    ) {
+        let pad_x = 6.0;
+        let pad_y = 10.0;
+        let token = 48.0;
+        let gap = 8.0;
+        let n = 3;
+        let height = pad_y * 2.0 + token + 2.0 + 1.0 + gap + n as f32 * EX_BTN_SIZE + (n as f32 - 1.0) * gap;
+        let width = token + pad_x * 2.0;
+        let strip = Rect::from_min_size(
+            Pos2::new(stage.left() + 8.0, stage.center().y - height / 2.0),
+            Vec2::new(width, height),
+        );
+        let painter = ui.painter().clone();
+        painter.rect_filled(strip.expand(1.0), 13.0, white_a(51));
+        painter.rect_filled(strip, 12.0, Color32::from_black_alpha(115));
+
+        // MT token
+        let cx = strip.center().x;
+        let mut y = strip.top() + pad_y;
+        let token_rect = Rect::from_min_size(Pos2::new(cx - token / 2.0, y), Vec2::splat(token));
+        let token_tex = match entry.and_then(|e| e.token_file.clone()) {
+            Some(f) => {
+                let path = format!("{}/{}", TOKEN_DIR, f);
+                if let Some(c) = self.ui_cache.get(&path) {
+                    c.clone()
+                } else {
+                    let full = self.base_dir.join(TOKEN_DIR).join(&f);
+                    let loaded = if full.exists() {
+                        decode_texture(ctx, &format!("token_{}", f), &full, false).ok()
+                    } else {
+                        None
+                    };
+                    self.ui_cache.insert(path, loaded.clone());
+                    loaded
+                }
+            }
+            None => None,
+        };
+        match token_tex {
+            Some(t) => paint_image(&painter, &t, contain_rect(token_rect, t.size), Color32::WHITE),
+            None => {
+                // diamond fallback
+                let c = token_rect.center();
+                let r = token / 2.0 - 2.0;
+                let pts = vec![
+                    Pos2::new(c.x, c.y - r),
+                    Pos2::new(c.x + r, c.y),
+                    Pos2::new(c.x, c.y + r),
+                    Pos2::new(c.x - r, c.y),
+                ];
+                painter.add(Shape::convex_polygon(pts, rgb(0x7d5387), egui::Stroke::new(2.0_f32, rgb(0xf3d5f7))));
+            }
+        }
+        y += token + 2.0;
+        painter.rect_filled(
+            Rect::from_min_size(Pos2::new(cx - 14.0, y), Vec2::new(28.0, 1.0)),
+            0.0,
+            white_a(64),
+        );
+        y += 1.0 + gap;
+
+        let anims: Vec<String> = entry.map(|e| e.animations.clone()).unwrap_or_default();
+        let has_spine = entry.map_or(false, |e| e.spine_meta.is_some());
+        let mut clicked_slot = None;
+        for slot in 1..=n {
+            let center = Pos2::new(cx, y + EX_BTN_SIZE / 2.0);
+            let enabled = has_spine && Self::animation_for_slot(&anims, slot).is_some();
+            let active = self.mode == Mode::Spine && self.anim_slot == slot;
+            if self.sprite_button(
+                ui,
+                ctx,
+                &format!("anim_btn_{}", slot),
+                center,
+                EX_BTN_SIZE,
+                active,
+                enabled,
+                &format!("btn_extra_lv_norm_{}.png", slot),
+                &format!("btn_extra_lv_act_{}.png", slot),
+                &format!("{}", slot),
+                Color32::from_rgba_premultiplied(70, 60, 38, 70),
+            ) {
+                clicked_slot = Some(slot);
+            }
+            y += EX_BTN_SIZE + gap;
+        }
+        if let Some(slot) = clicked_slot {
+            self.play_animation_slot(slot, ctx);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Right strip: zoom slider + art level buttons
+    // -----------------------------------------------------------------------
+
+    fn draw_right_strip(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        stage: Rect,
+        entry: Option<&CharacterEntry>,
+    ) {
+        let top = stage.top() + stage.height() * 0.15;
+        let bottom = stage.bottom() - stage.height() * 0.14;
+        let cx = stage.right() - 14.0 - LV_BTN_SIZE / 2.0;
+        let painter = ui.painter().clone();
+
+        // ---- zoom group ----
+        let mut y = top;
+        let small = 20.0;
+        let zoom_btn = |ui: &mut egui::Ui, painter: &egui::Painter, id: &str, center: Pos2, label: &str| -> bool {
+            let rect = Rect::from_center_size(center, Vec2::splat(small));
+            let resp = ui.interact(rect, Id::new(id), Sense::click());
+            painter.circle_filled(center, small / 2.0 + 1.0, rgb(0xf0a8cc));
+            painter.circle_filled(center, small / 2.0, if resp.hovered() { rgb(0xffe4f0) } else { Color32::WHITE });
+            text_bold(painter, center, Align2::CENTER_CENTER, label, FontId::proportional(12.0), rgb(0x6a1b4d));
+            resp.clicked()
+        };
+
+        if zoom_btn(ui, &painter, "zoom_plus", Pos2::new(cx, y + small / 2.0), "+") {
+            self.adjust_zoom(1.15);
+        }
+        y += small + 4.0;
+
+        let track_h = 96.0;
+        let track = Rect::from_min_size(Pos2::new(cx - 4.0, y), Vec2::new(8.0, track_h));
+        let track_hit = track.expand2(Vec2::new(8.0, 6.0));
+        let track_resp = ui.interact(track_hit, Id::new("zoom_track"), Sense::click_and_drag());
+        if track_resp.dragged() || track_resp.clicked() {
+            if let Some(p) = track_resp.interact_pointer_pos() {
+                let ratio = 1.0 - ((p.y - track.top()) / track.height()).clamp(0.0, 1.0);
+                self.cam_zoom = SLIDER_ZOOM_MIN + ratio * (SLIDER_ZOOM_MAX - SLIDER_ZOOM_MIN);
+            }
+        }
+        let pct = ((self.cam_zoom - SLIDER_ZOOM_MIN) / (SLIDER_ZOOM_MAX - SLIDER_ZOOM_MIN)).clamp(0.0, 1.0);
+        painter.rect_filled(track.expand(1.0), 5.0, rgb(0x8e2159));
+        painter.rect_filled(track, 4.0, white_a(230));
+        let fill_h = track.height() * pct;
+        if fill_h > 0.5 {
+            painter.rect_filled(
+                Rect::from_min_max(Pos2::new(track.left(), track.bottom() - fill_h), track.right_bottom()),
+                4.0,
+                rgb(0xff3d9e),
+            );
+        }
+        let thumb_c = Pos2::new(cx, track.bottom() - fill_h);
+        painter.circle_filled(thumb_c, 8.0, Color32::WHITE);
+        painter.circle_filled(thumb_c, 6.0, rgb(0xff3d9e));
+        y += track_h + 4.0;
+
+        if zoom_btn(ui, &painter, "zoom_minus", Pos2::new(cx, y + small / 2.0), "−") {
+            self.adjust_zoom(1.0 / 1.15);
+        }
+        y += small + 4.0;
+
+        // Default button (green pill)
+        let def_rect = Rect::from_center_size(Pos2::new(cx, y + 11.0), Vec2::new(56.0, 22.0));
+        let def_resp = ui.interact(def_rect, Id::new("zoom_default"), Sense::click());
+        painter.rect_filled(def_rect.expand(1.5), 11.0, Color32::WHITE);
+        let (g1, g2) = if def_resp.hovered() { (rgb(0x80e854), rgb(0x4cae26)) } else { (rgb(0x6fd943), rgb(0x419e1e)) };
+        paint_gradient_rounded(&painter, def_rect, 11.0, g1, g2);
+        text_bold(&painter, def_rect.center(), Align2::CENTER_CENTER, "Default", FontId::proportional(10.0), Color32::WHITE);
+        if def_resp.clicked() {
+            self.reset_camera();
+            self.show_toast("Camera reset to Default");
+            self.audio.emit(UiEvent::CameraReset);
+        }
+        y += 22.0;
+
+        // ---- level buttons (LV5 at top, LV1 at bottom), centred in the remaining space ----
+        let levels: Vec<usize> = match entry {
+            Some(e) if !e.art_info.levels.is_empty() => {
+                let mut l: Vec<usize> = e.art_info.levels.iter().map(|l| l.level).collect();
+                l.sort_unstable_by(|a, b| b.cmp(a));
+                l
+            }
+            _ => vec![5, 4, 3, 2, 1],
+        };
+        let has_art = entry.map_or(false, |e| e.art_folder.is_some());
+        let gap = 6.0;
+        let avail = (bottom - y - 8.0).max(60.0);
+        let want = levels.len() as f32 * LV_BTN_SIZE + (levels.len() as f32 - 1.0) * gap;
+        let scale = (avail / want).min(1.0);
+        let btn = LV_BTN_SIZE * scale;
+        let total = levels.len() as f32 * btn + (levels.len() as f32 - 1.0) * gap * scale;
+        let mut ly = y + 8.0 + ((avail - total) / 2.0).max(0.0);
+        let mut clicked_level = None;
+        for lv in levels {
+            let center = Pos2::new(cx, ly + btn / 2.0);
+            let active = self.mode == Mode::Art && self.art_level == lv;
+            if self.sprite_button(
+                ui,
+                ctx,
+                &format!("lv_btn_{}", lv),
+                center,
+                btn,
+                active,
+                has_art,
+                &format!("btn_lv_norm_{}.png", lv),
+                &format!("btn_lv_act_{}.png", lv),
+                &format!("{}", lv),
+                Color32::from_rgba_premultiplied(80, 41, 60, 80),
+            ) {
+                clicked_level = Some(lv);
+            }
+            ly += btn + gap * scale;
+        }
+        if let Some(lv) = clicked_level {
+            self.set_art_level(lv);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Bottom HUD (heart / CP / name / climax / intimacy) — static, only the name changes
+    // -----------------------------------------------------------------------
+
+    fn draw_hud(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        stage: Rect,
+        entry: Option<&CharacterEntry>,
+    ) {
+        let w = (stage.width() - 24.0).min(HUD_MAX_WIDTH);
+        let hud = Rect::from_min_size(
+            Pos2::new(stage.center().x - w / 2.0, stage.bottom() - 8.0 - HUD_HEIGHT),
+            Vec2::new(w, HUD_HEIGHT),
+        );
+        let painter = ui.painter().clone();
+
+        // ---- panel: your bottom_panel_bg.png (9-slice) ----
+        match self.ui_tex(ctx, "bottom_panel_bg.png") {
+            Some(t) => paint_nine_slice(&painter, &t, hud, PANEL_SLICE, Color32::WHITE),
+            None => {
+                painter.rect_filled(hud, 18.0, rgb(0xffe9e5));
+                paint_gradient_rounded(&painter, hud.shrink(2.0), 16.0, rgb(0xffd3cc), rgb(0xf4a59e));
+            }
+        }
+
+        // ---- left column: heart + CP pill ----
+        let col_center_x = hud.left() + 8.0 + (112.0 - 8.0) / 2.0;
+        let pill = Rect::from_center_size(
+            Pos2::new(col_center_x, hud.bottom() - 6.0 - 10.0),
+            Vec2::new(96.0, 20.0),
+        );
+        let heart = Rect::from_min_size(
+            Pos2::new(col_center_x - CP_HEART_W / 2.0, pill.top() - 2.0 - CP_HEART_H),
+            Vec2::new(CP_HEART_W, CP_HEART_H),
+        );
+        match self.ui_tex(ctx, "cp_bar.png") {
+            Some(t) => paint_image(&painter, &t, contain_rect(heart, t.size), Color32::WHITE),
+            None => {
+                let pts = heart_points(heart);
+                painter.add(Shape::convex_polygon(pts, rgb(0xff269c), egui::Stroke::new(3.0_f32, Color32::WHITE)));
+                painter.circle_filled(heart.center() + Vec2::new(-16.0, -12.0), 7.0, white_a(120));
+            }
+        }
+        // CP value pill: your cp_value_bg.png
+        match self.ui_tex(ctx, "cp_value_bg.png") {
+            Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 8.0, pill, Color32::WHITE),
+            None => {
+                painter.rect_filled(pill.expand(1.0), 11.0, white_a(215));
+                paint_gradient_rounded(&painter, pill, 10.0, rgb(0xff38a4), rgb(0xd90074));
+            }
+        }
+        text_outlined(
+            &painter,
+            pill.center(),
+            Align2::CENTER_CENTER,
+            HUD_CP_TEXT,
+            FontId::proportional(11.0),
+            Color32::WHITE,
+            rgb(0x5f0030),
+            0.6,
+        );
+
+        // ---- right column: three capsule rows ----
+        let left = hud.left() + 112.0 + 4.0;
+        let right = hud.right() - 10.0;
+        let row = |y0: f32, h: f32| Rect::from_min_max(Pos2::new(left, hud.top() + y0), Pos2::new(right, hud.top() + y0 + h));
+
+        // Row 1: name capsule (bar_bg.png, top capsule)
+        let name_rect = row(6.0, 28.0);
+        match self.ui_tex(ctx, "bar_bg.png") {
+            Some(t) => paint_hslice(&painter, &t, BAR_BG_NAME, 12.0, name_rect, Color32::WHITE),
+            None => {
+                painter.rect_filled(name_rect, 14.0, rgb(0xfff5f7));
+            }
+        }
+        let name = entry.map(|e| e.name.as_str()).unwrap_or("");
+        text_bold(
+            &painter.with_clip_rect(name_rect.shrink2(Vec2::new(10.0, 0.0))),
+            Pos2::new(name_rect.left() + 14.0, name_rect.center().y),
+            Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(15.0),
+            rgb(0x1f0d16),
+        );
+
+        // Row 2: climax bar (static, full): bar_bg.png middle capsule + climax_bar.png fill
+        let climax = row(39.0, 18.0);
+        match self.ui_tex(ctx, "bar_bg.png") {
+            Some(t) => paint_hslice(&painter, &t, BAR_BG_CLIMAX, 7.0, climax, Color32::WHITE),
+            None => {
+                painter.rect_filled(climax, 9.0, rgb(0x6d1b53));
+            }
+        }
+        let c_inset = 2.0 * climax.height() / BAR_BG_CLIMAX[3];
+        let climax_fill = climax.shrink(c_inset);
+        match self.ui_tex(ctx, "climax_bar.png") {
+            Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 4.0, climax_fill, Color32::WHITE),
+            None => fallback_bar(&painter, climax_fill, rgb(0xff77f7), rgb(0xc41ab8)),
+        }
+        text_outlined(
+            &painter,
+            climax.center(),
+            Align2::CENTER_CENTER,
+            "Climax",
+            FontId::proportional(11.0),
+            Color32::WHITE,
+            rgb(0x3a0922),
+            1.0,
+        );
+
+        // Row 3: intimacy exp bar (static, full): bar_bg.png bottom capsule + fill + MAX stamp
+        let exp = row(62.0, 20.0);
+        match self.ui_tex(ctx, "bar_bg.png") {
+            Some(t) => paint_hslice(&painter, &t, BAR_BG_EXP, 10.0, exp, Color32::WHITE),
+            None => {
+                painter.rect_filled(exp, 10.0, rgb(0xff5286));
+                painter.rect_filled(exp.shrink(1.5), 9.0, rgb(0x3a3638));
+            }
+        }
+        let e_inset = 1.5 * exp.height() / BAR_BG_EXP[3];
+        let exp_fill = exp.shrink(e_inset);
+        match self.ui_tex(ctx, "cp_value_bg.png") {
+            Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 8.0, exp_fill, Color32::WHITE),
+            None => fallback_bar(&painter, exp_fill, rgb(0xff66b2), rgb(0xd90b6c)),
+        }
+        text_outlined(
+            &painter,
+            exp.center(),
+            Align2::CENTER_CENTER,
+            HUD_EXP_TEXT,
+            FontId::proportional(11.0),
+            Color32::WHITE,
+            rgb(0x3a0922),
+            1.0,
+        );
+        let stamp_h = 28.0;
+        match self.ui_tex(ctx, "IntimacyExp_bar_max.png") {
+            Some(t) => {
+                let sw = stamp_h * t.size.x / t.size.y.max(1.0);
+                let r = Rect::from_min_size(
+                    Pos2::new(exp.right() + 4.0 - sw, exp.bottom() + 6.0 - stamp_h),
+                    Vec2::new(sw, stamp_h),
+                );
+                paint_image(&painter, &t, r, Color32::WHITE);
+            }
+            None => {
+                text_outlined(
+                    &painter,
+                    Pos2::new(exp.right() - 4.0, exp.bottom() + 2.0),
+                    Align2::RIGHT_BOTTOM,
+                    "MAX",
+                    FontId::proportional(24.0),
+                    rgb(0xff8c94),
+                    Color32::WHITE,
+                    1.5,
+                );
+            }
+        }
+    }
+
+    fn draw_toast(&mut self, ui: &mut egui::Ui, stage: Rect) {
+        let (msg, started) = match self.toast {
+            Some((ref m, t)) => (m.clone(), t),
+            None => return,
+        };
+        let age = started.elapsed().as_secs_f32();
+        if age > 2.4 {
+            self.toast = None;
+            return;
+        }
+        let alpha = if age > 2.2 { ((2.4 - age) / 0.2).clamp(0.0, 1.0) } else { 1.0 };
+        let painter = ui.painter().clone();
+        let galley = painter.layout_no_wrap(msg.clone(), FontId::proportional(12.0), Color32::WHITE);
+        let size = galley.size() + Vec2::new(32.0, 12.0);
+        let rect = Rect::from_center_size(Pos2::new(stage.center().x, stage.top() + 56.0 + size.y / 2.0), size);
+        painter.rect_filled(rect.expand(1.0), size.y / 2.0, Color32::from_rgba_unmultiplied(0xf4, 0x72, 0xb6, (230.0 * alpha) as u8));
+        painter.rect_filled(rect, size.y / 2.0, Color32::from_rgba_unmultiplied(0x3b, 0x09, 0x22, (230.0 * alpha) as u8));
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            msg,
+            FontId::proportional(12.0),
+            white_a((255.0 * alpha) as u8),
+        );
+        ctx_repaint(ui);
+    }
+
+    // -----------------------------------------------------------------------
+    // Keyboard shortcuts (same as the prototype)
+    // -----------------------------------------------------------------------
+
+    fn handle_keys(&mut self, ctx: &egui::Context) {
+        use egui::Key;
+        let (levels, anims, reset, log) = ctx.input(|i| {
+            let mut lv = None;
+            for (k, n) in [(Key::Num1, 1), (Key::Num2, 2), (Key::Num3, 3), (Key::Num4, 4), (Key::Num5, 5)] {
+                if i.key_pressed(k) {
+                    lv = Some(n);
+                }
+            }
+            let mut an = None;
+            for (k, n) in [(Key::Q, 1), (Key::W, 2), (Key::E, 3)] {
+                if i.key_pressed(k) {
+                    an = Some(n);
+                }
+            }
+            (lv, an, i.key_pressed(Key::R), i.key_pressed(Key::F12))
+        });
+        if let Some(lv) = levels {
+            let ok = self
+                .selected_entry()
+                .map_or(false, |e| e.art_folder.is_some() && (e.art_info.level(lv).is_some()));
+            if ok {
+                self.set_art_level(lv);
+            }
+        }
+        if let Some(slot) = anims {
+            self.play_animation_slot(slot, ctx);
+        }
+        if reset {
+            self.reset_camera();
+            self.show_toast("Camera reset to Default");
+            self.audio.emit(UiEvent::CameraReset);
+        }
+        if log {
+            self.copy_log_to_clipboard();
+        }
+    }
+}
+
+fn ctx_repaint(ui: &egui::Ui) {
+    ui.ctx().request_repaint();
 }
 
 // ---------------------------------------------------------------------------
@@ -396,6 +1729,9 @@ impl MoeGalleryApp {
 
 impl eframe::App for MoeGalleryApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.thumb_loads_this_frame = 0;
+        self.audio.tick();
+
         // --- Advance Spine animation ---
         let now = Instant::now();
         let delta = (now - self.last_frame_time).as_secs_f32().min(0.1);
@@ -408,372 +1744,28 @@ impl eframe::App for MoeGalleryApp {
             }
         }
 
-        let selected_char = self
-            .selected_id
-            .and_then(|id| self.characters.iter().find(|c| c.id == id).cloned());
+        self.handle_keys(ctx);
+        self.paint_background(ctx);
 
         // ===================================================================
-        // Left Sidebar — Character List
+        // Left Sidebar — thumbnails
         // ===================================================================
+        let sidebar_w = (ctx.screen_rect().width() * SIDEBAR_WIDTH_FRAC).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
         egui::SidePanel::left("sidebar")
             .resizable(false)
-            .exact_width(280.0)
+            .exact_width(sidebar_w)
+            .frame(egui::Frame::none())
             .show(ctx, |ui| {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.heading(
-                        RichText::new("MOE GALLERY")
-                            .strong()
-                            .size(16.0)
-                            .color(Color32::from_rgb(0xec, 0xe6, 0xf5)),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("copy log").clicked() {
-                            self.copy_log_to_clipboard();
-                        }
-                    });
-                });
-
-                ui.add_space(8.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search_query)
-                        .hint_text("Search moes...")
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(8.0);
-
-                let query = self.search_query.to_lowercase();
-                let filtered: Vec<CharacterEntry> = self
-                    .characters
-                    .iter()
-                    .filter(|c| query.is_empty() || c.name.to_lowercase().contains(&query))
-                    .cloned()
-                    .collect();
-
-                let filtered_count = filtered.len();
-                let row_height = 34.0;
-
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show_rows(ui, row_height, filtered_count, |ui, row_range| {
-                        for index in row_range {
-                            if let Some(entry) = filtered.get(index) {
-                                let is_selected = self.selected_id == Some(entry.id);
-
-                                let (rect, response) = ui.allocate_exact_size(
-                                    egui::vec2(ui.available_width(), row_height - 4.0),
-                                    egui::Sense::click(),
-                                );
-
-                                if response.clicked() {
-                                    self.select_character(entry.id, ctx);
-                                }
-
-                                let bg = if is_selected {
-                                    Color32::from_rgb(0x8a, 0x5c, 0xff)
-                                } else if response.hovered() {
-                                    Color32::from_rgb(0x2c, 0x21, 0x41)
-                                } else {
-                                    Color32::TRANSPARENT
-                                };
-
-                                let painter = ui.painter_at(rect);
-                                painter.rect_filled(rect, 6.0, bg);
-
-                                let text_col = if is_selected {
-                                    Color32::WHITE
-                                } else {
-                                    Color32::from_rgb(0xec, 0xe6, 0xf5)
-                                };
-
-                                painter.text(
-                                    Pos2::new(rect.min.x + 8.0, rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    &entry.name,
-                                    FontId::proportional(14.0),
-                                    text_col,
-                                );
-
-                                if !entry.tier_text.is_empty() {
-                                    painter.text(
-                                        Pos2::new(rect.max.x - 8.0, rect.center().y),
-                                        egui::Align2::RIGHT_CENTER,
-                                        &entry.tier_text,
-                                        FontId::proportional(11.0),
-                                        if is_selected {
-                                            Color32::from_rgb(0xee, 0xee, 0xee)
-                                        } else {
-                                            Color32::from_rgb(0xa9, 0x9e, 0xc4)
-                                        },
-                                    );
-                                }
-
-                                ui.add_space(4.0);
-                            }
-                        }
-                    });
-
-                ui.add_space(8.0);
-                ui.separator();
-                ui.label(
-                    RichText::new(format!("{} moes", self.characters.len()))
-                        .size(12.0)
-                        .color(Color32::from_rgb(0xa9, 0x9e, 0xc4)),
-                );
+                self.draw_sidebar(ui, ctx);
             });
 
         // ===================================================================
-        // Central Panel — Viewer
+        // Central Panel — stage
         // ===================================================================
-        egui::CentralPanel::default().show(ctx, |ui| {
-            // --- Top Controls Bar ---
-            ui.horizontal(|ui| {
-                let anim_on = self.mode == Mode::Spine;
-                let art_on = self.mode == Mode::Art;
-
-                if ui
-                    .selectable_label(
-                        anim_on,
-                        RichText::new("Animation").strong().color(if anim_on {
-                            Color32::WHITE
-                        } else {
-                            Color32::from_rgb(0xa9, 0x9e, 0xc4)
-                        }),
-                    )
-                    .clicked()
-                {
-                    self.mode = Mode::Spine;
-                    self.cur_level = 1;
-                    self.reset_camera();
-                    if let Some(ref entry) = selected_char.clone() {
-                        self.load_spine_character(entry, ctx);
-                    }
-                }
-
-                if ui
-                    .selectable_label(
-                        art_on,
-                        RichText::new("Art (Levels)").strong().color(if art_on {
-                            Color32::WHITE
-                        } else {
-                            Color32::from_rgb(0xa9, 0x9e, 0xc4)
-                        }),
-                    )
-                    .clicked()
-                {
-                    self.mode = Mode::Art;
-                    self.cur_level = 1;
-                    self.reset_camera();
-                }
-
-                ui.separator();
-
-                // Reset Camera button
-                if ui
-                    .button(
-                        RichText::new("⟳ Reset Camera")
-                            .color(Color32::from_rgb(0xa9, 0x9e, 0xc4)),
-                    )
-                    .on_hover_text("Reset zoom and camera position")
-                    .clicked()
-                {
-                    self.reset_camera();
-                    ctx.request_repaint();
-                }
-
-                // Zoom Out button [-]
-                if ui
-                    .button(RichText::new(" − ").size(14.0).strong().color(Color32::WHITE))
-                    .on_hover_text("Zoom Out (or scroll wheel down)")
-                    .clicked()
-                {
-                    self.cam_zoom = (self.cam_zoom * 0.8).clamp(0.15, 8.0);
-                    ctx.request_repaint();
-                }
-
-                // Show current zoom level
-                ui.label(
-                    RichText::new(format!("{:.0}%", self.cam_zoom * 100.0))
-                        .size(13.0)
-                        .strong()
-                        .color(Color32::from_rgb(0xff, 0xd3, 0x5a)),
-                );
-
-                // Zoom In button [+]
-                if ui
-                    .button(RichText::new(" + ").size(14.0).strong().color(Color32::WHITE))
-                    .on_hover_text("Zoom In (or scroll wheel up)")
-                    .clicked()
-                {
-                    self.cam_zoom = (self.cam_zoom * 1.25).clamp(0.15, 8.0);
-                    ctx.request_repaint();
-                }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none())
+            .show(ctx, |ui| {
+                self.draw_stage(ui, ctx);
             });
-
-            ui.add_space(6.0);
-
-            if let Some(ref char_entry) = selected_char {
-                // Character name + tier
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new(&char_entry.name)
-                            .size(22.0)
-                            .strong()
-                            .color(Color32::WHITE),
-                    );
-                    if !char_entry.tier_text.is_empty() {
-                        ui.label(
-                            RichText::new(&char_entry.tier_text)
-                                .size(13.0)
-                                .color(Color32::from_rgb(0xa9, 0x9e, 0xc4)),
-                        );
-                    }
-                });
-
-                ui.add_space(8.0);
-
-                // --- Viewport Frame ---
-                let available_height = (ui.available_height() - 52.0).max(200.0);
-                let viewport_size = egui::vec2(ui.available_width(), available_height);
-
-                egui::Frame::none()
-                    .fill(Color32::from_rgb(0x14, 0x10, 0x1c))
-                    .rounding(10.0)
-                    .show(ui, |ui| {
-                        // Allocate exact viewport interaction rect
-                        let (viewport_rect, response) = ui.allocate_exact_size(
-                            viewport_size,
-                            egui::Sense::click_and_drag(),
-                        );
-
-                        // Background
-                        ui.painter().rect_filled(
-                            viewport_rect,
-                            10.0,
-                            Color32::from_rgb(0x14, 0x10, 0x1c),
-                        );
-
-                        // --- 1. Zoom via mouse scroll wheel or touchpad pinch ---
-                        if response.hovered() {
-                            let (smooth_scroll, raw_scroll, zoom_delta) = ui.input(|i| {
-                                (i.smooth_scroll_delta.y, i.raw_scroll_delta.y, i.zoom_delta())
-                            });
-
-                            let scroll = if smooth_scroll.abs() > 0.001 {
-                                smooth_scroll
-                            } else if raw_scroll.abs() > 0.001 {
-                                raw_scroll
-                            } else {
-                                0.0
-                            };
-
-                            if scroll.abs() > 0.001 {
-                                let factor = (scroll * 0.004).exp();
-                                self.cam_zoom = (self.cam_zoom * factor).clamp(0.15, 8.0);
-                                ui.ctx().request_repaint();
-                            } else if (zoom_delta - 1.0).abs() > 0.001 {
-                                self.cam_zoom = (self.cam_zoom * zoom_delta).clamp(0.15, 8.0);
-                                ui.ctx().request_repaint();
-                            }
-                        }
-
-                        // --- 2. Move camera (pan) via mouse drag (Left, Middle, or Right) ---
-                        if response.dragged() {
-                            self.cam_offset += response.drag_delta();
-                            ui.ctx().request_repaint();
-                        }
-                        if response.hovered() {
-                            let (mid, sec, delta) = ui.input(|i| {
-                                (
-                                    i.pointer.button_down(egui::PointerButton::Middle),
-                                    i.pointer.button_down(egui::PointerButton::Secondary),
-                                    i.pointer.delta(),
-                                )
-                            });
-                            if (mid || sec) && delta != Vec2::ZERO {
-                                self.cam_offset += delta;
-                                ui.ctx().request_repaint();
-                            }
-                        }
-
-                        // --- 3. Render content clipped to viewport ---
-                        match self.mode {
-                            Mode::Spine => {
-                                if self.spine_instance.is_some() {
-                                    let zoom = self.cam_zoom;
-                                    let offset = self.cam_offset;
-                                    if let Some(ref inst) = self.spine_instance {
-                                        inst.render(ui, viewport_rect, zoom, offset);
-                                    }
-                                } else {
-                                    ui.painter().text(
-                                        viewport_rect.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        "No Spine animation data available",
-                                        FontId::proportional(16.0),
-                                        Color32::from_rgb(0xa9, 0x9e, 0xc4),
-                                    );
-                                }
-                            }
-                            Mode::Art => {
-                                let entry_clone = char_entry.clone();
-                                self.render_art(ui, viewport_rect, &entry_clone);
-                            }
-                        }
-                    });
-
-                ui.add_space(8.0);
-
-                // --- Level Buttons ---
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-
-                    let is_spine = self.mode == Mode::Spine;
-                    let anim_list = &char_entry.animations;
-                    let max_levels = if is_spine { 3 } else { 5 };
-
-                    for lv in 1..=max_levels {
-                        let is_current = self.cur_level == lv;
-
-                        let enabled = if is_spine {
-                            let re = Regex::new(&format!(r"(?i)lv{}", lv)).ok();
-                            anim_list
-                                .iter()
-                                .any(|nm| re.as_ref().map_or(false, |r| r.is_match(nm)))
-                                || (lv == 1 && !anim_list.is_empty())
-                        } else {
-                            true
-                        };
-
-                        let button = egui::Button::new(
-                            RichText::new(format!("Level {}", lv))
-                                .strong()
-                                .color(if is_current {
-                                    Color32::WHITE
-                                } else {
-                                    Color32::from_rgb(0xec, 0xe6, 0xf5)
-                                }),
-                        )
-                        .fill(if is_current {
-                            Color32::from_rgb(0x8a, 0x5c, 0xff)
-                        } else {
-                            Color32::from_rgb(0x2c, 0x21, 0x41)
-                        });
-
-                        if ui.add_enabled(enabled, button).clicked() {
-                            self.set_level(lv);
-                        }
-                    }
-                });
-            } else {
-                ui.centered_and_justified(|ui| {
-                    ui.label(
-                        RichText::new("Pick a character from the list")
-                            .size(16.0)
-                            .color(Color32::from_rgb(0xa9, 0x9e, 0xc4)),
-                    );
-                });
-            }
-        });
     }
 }
