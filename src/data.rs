@@ -1,9 +1,14 @@
 //! Data types and loading logic for the Moe Gallery application.
+//!
+//! `gallery_index.json` (project folder) is the ONLY index. Nothing else is read:
+//! no gamedata.json, no spine_web/index.json, no art_index.json, no thm_index.json,
+//! no token_index.json.
 
 #![allow(dead_code)]
 
+use crate::audio::AudioConfig;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,29 +18,16 @@ use std::path::{Path, PathBuf};
 
 pub const SPINE_DIR: &str = "./spine_web";
 pub const ART_DIR: &str = "./moe_art2";
-pub const GAMEDATA_PATH: &str = "./gamedata.json";
-/// Thumbnails (`thm/thm_index.json` maps id -> file name inside this folder).
+/// Thumbnails (paths come from gallery_index.json).
 pub const THM_DIR: &str = "./thm";
-/// Tokens (`token/token_index.json` maps id -> file name inside this folder).
+/// Tokens (paths come from gallery_index.json).
 pub const TOKEN_DIR: &str = "./token";
-/// Shared UI sprites (buttons, backgrounds, heart, stars ...).
-pub const UI_DIR: &str = "./ui_assets";
+/// The single index file.
+pub const GALLERY_INDEX_PATH: &str = "./gallery_index.json";
 
 // ---------------------------------------------------------------------------
 // Data Structs
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GameCharInfo {
-    pub id: u64,
-    pub name: String,
-    pub tier: Option<u64>,
-    pub rarity: Option<u64>,
-    #[serde(rename = "baseDamage")]
-    pub base_damage: Option<f64>,
-    #[serde(rename = "costType", default)]
-    pub cost_type: Option<String>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpineMeta {
@@ -53,19 +45,6 @@ pub enum Category {
     Free,
     Event,
     Premium,
-}
-
-impl Category {
-    /// Maps `costType` from gamedata.json onto the three gallery tabs.
-    /// Change this one function if you want a different split.
-    pub fn from_cost_type(cost_type: Option<&str>) -> Self {
-        match cost_type {
-            Some("Free") | Some("Ticket") => Category::Free,
-            Some("Festival") => Category::Event,
-            Some("Bundle") => Category::Premium,
-            _ => Category::Event,
-        }
-    }
 }
 
 /// One art level of a character: base picture + the picture shown briefly after a click.
@@ -107,44 +86,23 @@ impl ArtInfo {
 pub struct CharacterEntry {
     pub id: u64,
     pub name: String,
-    pub tier_text: String,
+    pub category: Category,
     pub spine_meta: Option<SpineMeta>,
     pub art_folder: Option<String>,
     pub animations: Vec<String>,
-    // --- added for the new gallery layout ---
-    pub tier: Option<u64>,
-    pub rarity: Option<u64>,
-    pub category: Category,
-    /// File name inside `thm/`
+    /// Thumbnail path (see `resolve_index_path`)
     pub thumb_file: Option<String>,
-    /// File name inside `token/`
+    /// Token path (see `resolve_index_path`)
     pub token_file: Option<String>,
     pub art_info: ArtInfo,
+    /// Voice folder inside the audio directory (e.g. "mo001" or "common_2"); None = no voices
+    pub audio_folder: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum Mode {
     Spine,
     Art,
-}
-
-/// Resolves a value from thm_index.json / token_index.json to a file path.
-///
-/// Accepted forms:
-///   * `"MT001.png"`                    bare name, looked up inside `index_dir` (e.g. `./token`)
-///   * `"Free/boss_001_thm.png"`        relative to `index_dir`
-///   * `"/thm/Free/boss_001_thm.png"`   rooted at the project folder (leading slash)
-///   * `"thm/Free/boss_001_thm.png"`    already starts with the index folder name
-pub fn resolve_index_path(base_dir: &Path, index_dir: &str, value: &str) -> PathBuf {
-    let v = value.replace('\\', "/");
-    if let Some(rooted) = v.strip_prefix('/') {
-        return base_dir.join(rooted);
-    }
-    let folder = index_dir.trim_start_matches("./").trim_end_matches('/');
-    if !folder.is_empty() && v.starts_with(&format!("{}/", folder)) {
-        return base_dir.join(&v);
-    }
-    base_dir.join(index_dir).join(&v)
 }
 
 /// 1 -> "I", 5 -> "V" ...
@@ -165,7 +123,7 @@ pub fn roman_numeral(n: u64) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// info.json parsing
+// info.json (per character)
 // ---------------------------------------------------------------------------
 
 fn digits_to_level(s: &str) -> Option<usize> {
@@ -186,11 +144,7 @@ fn level_from_value(level_hint: Option<usize>, fallback: usize, v: &serde_json::
     match v {
         // {"id": "L1", "base": "L1.png", "click": "L1_c.png"}
         Value::Object(obj) => {
-            let level = obj
-                .get("id")
-                .and_then(value_to_level)
-                .or(level_hint)
-                .unwrap_or(fallback);
+            let level = obj.get("id").and_then(value_to_level).or(level_hint).unwrap_or(fallback);
             let base = obj
                 .get("base")
                 .or_else(|| obj.get("png"))
@@ -211,18 +165,14 @@ fn level_from_value(level_hint: Option<usize>, fallback: usize, v: &serde_json::
             let click = items.get(1).and_then(|x| x.as_str()).map(|s| s.to_string());
             Some(ArtLevel { level: level_hint.unwrap_or(fallback), base, click })
         }
-        Value::String(s) => Some(ArtLevel {
-            level: level_hint.unwrap_or(fallback),
-            base: s.clone(),
-            click: None,
-        }),
+        Value::String(s) => Some(ArtLevel { level: level_hint.unwrap_or(fallback), base: s.clone(), click: None }),
         _ => None,
     }
 }
 
-/// Parses an info.json value. Accepts the documented format
+/// Parses an info.json value:
 /// `{"char","canvas":[w,h],"levels":[{"id":"L1","base":"L1.png","click":"L1_c.png"}, ...]}`
-/// and a few looser variants (`level` key, object keyed by level number, `[base, click]` pairs).
+/// (plus a few looser variants: `level` key, object keyed by level number, `[base, click]` pairs).
 pub fn parse_art_info(val: &serde_json::Value) -> ArtInfo {
     use serde_json::Value;
     let mut info = ArtInfo::default();
@@ -235,8 +185,7 @@ pub fn parse_art_info(val: &serde_json::Value) -> ArtInfo {
         }
     }
 
-    let levels = val.get("levels").or_else(|| val.get("level"));
-    match levels {
+    match val.get("levels").or_else(|| val.get("level")) {
         Some(Value::Array(items)) => {
             for (i, item) in items.iter().enumerate() {
                 if let Some(l) = level_from_value(None, i + 1, item) {
@@ -288,157 +237,338 @@ pub fn load_art_info(base_dir: &Path, folder: &str, log: &mut Vec<String>) -> Ar
     }
 }
 
-/// `{"1": "file.png", ...}` -> id -> file name
-fn load_id_file_index(path: &Path, label: &str, log: &mut Vec<String>) -> HashMap<u64, String> {
-    let mut out = HashMap::new();
-    match fs::read_to_string(path) {
-        Ok(content) => {
-            let clean = content.trim_start_matches('\u{feff}');
-            match serde_json::from_str::<BTreeMap<String, String>>(clean) {
-                Ok(raw) => {
-                    for (k, v) in raw {
-                        if let Ok(id) = k.parse::<u64>() {
-                            out.insert(id, v);
-                        }
-                    }
-                    log.push(format!("{} index loaded: {} items", label, out.len()));
-                }
-                Err(e) => log.push(format!("{} index parse error: {}", label, e)),
-            }
-        }
-        Err(_) => log.push(format!("{} index not found ({:?})", label, path)),
+/// Resolves a thumbnail / token value from gallery_index.json to a file path.
+///
+/// Accepted forms:
+///   * `"thm/Free/boss_001_thm.png"`    relative to the project folder (what the index uses)
+///   * `"/thm/Free/boss_001_thm.png"`   same, with a leading slash
+///   * `"boss_001_thm.png"`             bare name, looked up inside `index_dir` (e.g. `./thm`)
+pub fn resolve_index_path(base_dir: &Path, index_dir: &str, value: &str) -> PathBuf {
+    let v = value.replace('\\', "/");
+    if let Some(rooted) = v.strip_prefix('/') {
+        return base_dir.join(rooted);
     }
-    out
+    let folder = index_dir.trim_start_matches("./").trim_end_matches('/');
+    if !folder.is_empty() && v.starts_with(&format!("{}/", folder)) {
+        return base_dir.join(&v);
+    }
+    base_dir.join(index_dir).join(&v)
 }
 
 // ---------------------------------------------------------------------------
-// Data Loading
+// Category helpers
 // ---------------------------------------------------------------------------
 
-pub fn load_characters(base_dir: &Path) -> (Vec<CharacterEntry>, Vec<String>) {
+/// Key used in gallery_index.json.
+pub fn category_key(c: Category) -> &'static str {
+    match c {
+        Category::Free => "free",
+        Category::Event => "event",
+        Category::Premium => "premium",
+    }
+}
+
+/// Accepts the gallery keys plus a few synonyms.
+pub fn category_from_key(s: &str) -> Option<Category> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "free" | "ticket" => Some(Category::Free),
+        "event" | "festival" => Some(Category::Event),
+        "premium" | "paid" | "bundle" => Some(Category::Premium),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// gallery_index.json
+// ---------------------------------------------------------------------------
+
+/// Folder names used by the `{category_dir}` placeholder (the folders under `thm/`).
+#[derive(Debug, Clone)]
+pub struct CategoryDirs {
+    pub free: String,
+    pub event: String,
+    pub premium: String,
+}
+
+impl CategoryDirs {
+    pub fn get(&self, c: Category) -> &str {
+        match c {
+            Category::Free => &self.free,
+            Category::Event => &self.event,
+            Category::Premium => &self.premium,
+        }
+    }
+}
+
+/// Patterns used when a character does not list its own value.
+/// Placeholders: `{id}` = 7, `{id3}` = 007, `{category}` = free/event/premium,
+/// `{category_dir}` = folder name from `category_dirs`.
+#[derive(Debug, Clone)]
+pub struct IndexDefaults {
+    pub art: String,
+    pub thumb: String,
+    pub token: String,
+    pub spine_folder: String,
+    pub spine_skeleton: String,
+    /// Voice folder pattern (used only when that folder exists)
+    pub audio: String,
+    pub dirs: CategoryDirs,
+}
+
+impl Default for IndexDefaults {
+    fn default() -> Self {
+        IndexDefaults {
+            art: "moetan_{id3}".to_string(),
+            thumb: "thm/{category_dir}/boss_{id3}_thm.png".to_string(),
+            token: "token/MT{id3}.png".to_string(),
+            spine_folder: "moetan_{id3}".to_string(),
+            spine_skeleton: "skeleton.json".to_string(),
+            audio: "mo{id3}".to_string(),
+            dirs: CategoryDirs {
+                free: "Free".to_string(),
+                event: "event".to_string(),
+                premium: "Paid".to_string(),
+            },
+        }
+    }
+}
+
+impl IndexDefaults {
+    pub fn from_json(v: Option<&serde_json::Value>) -> Self {
+        let mut d = IndexDefaults::default();
+        let v = match v {
+            Some(v) => v,
+            None => return d,
+        };
+        let get = |k: &str| v.get(k).and_then(|x| x.as_str()).map(|s| s.to_string());
+        if let Some(x) = get("art") { d.art = x; }
+        if let Some(x) = get("thumb") { d.thumb = x; }
+        if let Some(x) = get("token") { d.token = x; }
+        if let Some(x) = get("spine_folder") { d.spine_folder = x; }
+        if let Some(x) = get("spine_skeleton") { d.spine_skeleton = x; }
+        if let Some(x) = get("audio") { d.audio = x; }
+        if let Some(dirs) = v.get("category_dirs") {
+            let g = |k: &str| dirs.get(k).and_then(|x| x.as_str()).map(|s| s.to_string());
+            if let Some(x) = g("free") { d.dirs.free = x; }
+            if let Some(x) = g("event") { d.dirs.event = x; }
+            if let Some(x) = g("premium") { d.dirs.premium = x; }
+        }
+        d
+    }
+
+    pub fn expand(&self, template: &str, id: u64, category: Category) -> String {
+        template
+            .replace("{id3}", &format!("{:03}", id))
+            .replace("{id}", &id.to_string())
+            .replace("{category_dir}", self.dirs.get(category))
+            .replace("{category}", category_key(category))
+    }
+}
+
+/// Everything loaded from gallery_index.json.
+pub struct Gallery {
+    pub characters: Vec<CharacterEntry>,
+    pub audio: AudioConfig,
+    pub log: Vec<String>,
+    /// Set when gallery_index.json is missing or unusable (the app shows it as an error box).
+    pub error: Option<String>,
+}
+
+impl Gallery {
+    fn failed(message: String) -> Gallery {
+        Gallery {
+            characters: Vec::new(),
+            audio: AudioConfig::default(),
+            log: vec![message.clone()],
+            error: Some(message),
+        }
+    }
+}
+
+/// Reads the animation names of a Spine skeleton (for the animation buttons).
+fn read_animation_names(base_dir: &Path, sm: &SpineMeta) -> Vec<String> {
+    let mut animations = Vec::new();
+    let skel_path = base_dir.join(SPINE_DIR).join(&sm.folder).join(&sm.skeleton);
+    if let Ok(skel_str) = fs::read_to_string(&skel_path) {
+        let clean = skel_str.trim_start_matches('\u{feff}');
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean) {
+            if let Some(anims_obj) = val.get("animations").and_then(|v| v.as_object()) {
+                for k in anims_obj.keys() {
+                    animations.push(k.clone());
+                }
+            }
+        }
+    }
+    animations.sort();
+    animations
+}
+
+/// Loads `gallery_index.json` from the project folder:
+/// ```json
+/// { "version": 2,
+///   "defaults": { "art": "moetan_{id3}", "thumb": "thm/{category_dir}/boss_{id3}_thm.png",
+///                 "token": "token/MT{id3}.png", "audio": "mo{id3}", ... },
+///   "audio": { "dir": "audio_asset", "bg": "vo_bg", "click_groups": ["f","l","m","s"],
+///              "shared": { "common_1": [101, 102], "common_2": [] } },
+///   "characters": {
+///     "1":   { "name": "Wan-Wan Kobold", "category": "free", "spine": "mo1.atlas" },
+///     "193": { "name": "...", "category": "premium", "art": "moetan_193_v2", "audio": "common_1" } } }
+/// ```
+/// Per character only `name` and `category` are needed; `art`, `thumb`, `token`, `spine` and
+/// `audio` are optional overrides. `spine` is the atlas file name, or
+/// `{ "atlas", "folder", "skeleton" }`. `audio` is a folder name, or `false` for none.
+pub fn load_gallery(base_dir: &Path) -> Gallery {
+    let path = base_dir.join(GALLERY_INDEX_PATH);
+    let shown = path.components().collect::<PathBuf>();
+
+    let content = match fs::read_to_string(&path) {
+        Ok(c) => c,
+        Err(_) => {
+            return Gallery::failed(format!(
+                "gallery_index.json not found.\nExpected at: {}\nPut the file in the project folder (next to ui_assets/).",
+                shown.display()
+            ))
+        }
+    };
+    let root: serde_json::Value = match serde_json::from_str(content.trim_start_matches('\u{feff}')) {
+        Ok(v) => v,
+        Err(e) => {
+            return Gallery::failed(format!(
+                "gallery_index.json is not valid JSON.\nFile: {}\nProblem: {}",
+                shown.display(),
+                e
+            ))
+        }
+    };
+    let chars = match root.get("characters").and_then(|v| v.as_object()) {
+        Some(c) => c,
+        None => {
+            return Gallery::failed(format!(
+                "gallery_index.json has no \"characters\" object.\nFile: {}",
+                shown.display()
+            ))
+        }
+    };
+
     let mut log = Vec::new();
+    let defaults = IndexDefaults::from_json(root.get("defaults"));
+    let audio_cfg = AudioConfig::from_json(root.get("audio"));
 
-    // --- gamedata.json ---
-    let mut gamedata_map: HashMap<u64, GameCharInfo> = HashMap::new();
-    let gamedata_file = base_dir.join(GAMEDATA_PATH);
-    if let Ok(content) = fs::read_to_string(&gamedata_file) {
-        let clean = content.trim_start_matches('\u{feff}');
-        match serde_json::from_str::<Vec<GameCharInfo>>(clean) {
-            Ok(items) => {
-                let count = items.len();
-                for item in items {
-                    gamedata_map.insert(item.id, item);
-                }
-                log.push(format!("Loaded gamedata.json: {} items", count));
-            }
-            Err(e) => log.push(format!("gamedata.json parse error: {}", e)),
-        }
-    } else {
-        log.push("gamedata.json not found".to_string());
-    }
-
-    // --- spine_web/index.json ---
-    let mut spine_map: HashMap<u64, SpineMeta> = HashMap::new();
-    let spine_index_file = base_dir.join(SPINE_DIR).join("index.json");
-    if let Ok(content) = fs::read_to_string(&spine_index_file) {
-        let clean = content.trim_start_matches('\u{feff}').trim();
-        let repaired = if !clean.ends_with('}') {
-            format!("{}\n}}", clean)
-        } else {
-            clean.to_string()
-        };
-        match serde_json::from_str::<BTreeMap<String, SpineMeta>>(&repaired) {
-            Ok(raw_map) => {
-                let count = raw_map.len();
-                for (k, v) in raw_map {
-                    if let Ok(id) = k.parse::<u64>() {
-                        spine_map.insert(id, v);
-                    }
-                }
-                log.push(format!("Spine index loaded: {} items", count));
-            }
-            Err(e) => log.push(format!("spine index.json parse error: {}", e)),
-        }
-    } else {
-        log.push("spine_web/index.json not found".to_string());
-    }
-
-    // --- moe_art2/art_index.json ---
-    let mut art_map: HashMap<u64, String> = HashMap::new();
-    let art_index_file = base_dir.join(ART_DIR).join("art_index.json");
-    if let Ok(content) = fs::read_to_string(&art_index_file) {
-        let clean = content.trim_start_matches('\u{feff}');
-        match serde_json::from_str::<BTreeMap<String, String>>(clean) {
-            Ok(raw_map) => {
-                let count = raw_map.len();
-                for (k, v) in raw_map {
-                    if let Ok(id) = k.parse::<u64>() {
-                        art_map.insert(id, v);
-                    }
-                }
-                log.push(format!("Art index loaded: {} items", count));
-            }
-            Err(e) => log.push(format!("art_index.json parse error: {}", e)),
-        }
-    } else {
-        log.push("moe_art2/art_index.json not found".to_string());
-    }
-
-    // --- thumbnails + tokens ---
-    let thm_map = load_id_file_index(&base_dir.join(THM_DIR).join("thm_index.json"), "Thumbnail", &mut log);
-    let token_map = load_id_file_index(&base_dir.join(TOKEN_DIR).join("token_index.json"), "Token", &mut log);
-
-    // --- Build merged list ---
-    let mut all_ids: Vec<u64> = Vec::new();
-    all_ids.extend(spine_map.keys());
-    all_ids.extend(art_map.keys());
-    all_ids.sort_unstable();
-    all_ids.dedup();
-
-    let mut entries = Vec::new();
-    for &id in &all_ids {
-        let ginfo = gamedata_map.get(&id);
-        let s_meta = spine_map.get(&id).cloned();
-        let a_folder = art_map.get(&id).cloned();
-
-        let name = if let Some(gi) = ginfo {
-            gi.name.clone()
-        } else if let Some(ref sm) = s_meta {
-            sm.folder.clone()
-        } else if let Some(ref af) = a_folder {
-            af.clone()
-        } else {
-            format!("Moe #{}", id)
-        };
-
-        let tier_text = ginfo
-            .and_then(|gi| gi.tier)
-            .map(|t| format!("Tier {}", t))
-            .unwrap_or_default();
-
-        let category = Category::from_cost_type(ginfo.and_then(|gi| gi.cost_type.as_deref()));
-
-        // Pre-read animation names from the skeleton JSON
-        let mut animations = Vec::new();
-        if let Some(ref sm) = s_meta {
-            let skel_path = base_dir
-                .join(SPINE_DIR)
-                .join(&sm.folder)
-                .join(&sm.skeleton);
-            if let Ok(skel_str) = fs::read_to_string(&skel_path) {
-                let clean = skel_str.trim_start_matches('\u{feff}');
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean) {
-                    if let Some(anims_obj) = val.get("animations").and_then(|v| v.as_object()) {
-                        for k in anims_obj.keys() {
-                            animations.push(k.clone());
+    // audio.shared: { "common_1": [ids...] }  ->  id -> folder
+    let mut shared: HashMap<u64, String> = HashMap::new();
+    if let Some(map) = root.get("audio").and_then(|a| a.get("shared")).and_then(|s| s.as_object()) {
+        for (folder, ids) in map {
+            if let Some(list) = ids.as_array() {
+                for v in list {
+                    if let Some(id) = v.as_u64() {
+                        if let Some(prev) = shared.insert(id, folder.clone()) {
+                            if prev != *folder {
+                                log.push(format!(
+                                    "gallery_index.json: id {} is listed in audio.shared for both \"{}\" and \"{}\" (using \"{}\")",
+                                    id, prev, folder, folder
+                                ));
+                            }
                         }
                     }
                 }
             }
         }
-        animations.sort();
+    }
 
-        let art_info = match a_folder {
+    let mut ids: Vec<(u64, &serde_json::Value)> = Vec::new();
+    for (k, v) in chars {
+        match k.parse::<u64>() {
+            Ok(id) => ids.push((id, v)),
+            Err(_) => log.push(format!("gallery_index.json: ignoring non-numeric id \"{}\"", k)),
+        }
+    }
+    ids.sort_by_key(|(id, _)| *id);
+
+    let mut entries = Vec::new();
+    let (mut spine_count, mut audio_count) = (0usize, 0usize);
+    for (id, c) in ids {
+        let text = |k: &str| c.get(k).and_then(|x| x.as_str()).map(|s| s.to_string());
+
+        let category = match text("category").and_then(|s| category_from_key(&s)) {
+            Some(cat) => cat,
+            None => {
+                log.push(format!(
+                    "gallery_index.json: character {} has no valid \"category\" (free / event / premium); using event",
+                    id
+                ));
+                Category::Event
+            }
+        };
+
+        // art folder: explicit string, `false` = none, otherwise the pattern
+        let art_folder = match c.get("art") {
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(serde_json::Value::Bool(false)) => None,
+            _ => Some(defaults.expand(&defaults.art, id, category)),
+        };
+
+        let thumb_file = Some(text("thumb").unwrap_or_else(|| defaults.expand(&defaults.thumb, id, category)));
+        let token_file = Some(text("token").unwrap_or_else(|| defaults.expand(&defaults.token, id, category)));
+
+        let spine_meta = match c.get("spine") {
+            Some(serde_json::Value::String(atlas)) => Some(SpineMeta {
+                id,
+                atlas: atlas.clone(),
+                folder: defaults.expand(&defaults.spine_folder, id, category),
+                skeleton: defaults.spine_skeleton.clone(),
+                textures: Vec::new(),
+            }),
+            Some(serde_json::Value::Object(o)) => {
+                let g = |k: &str| o.get(k).and_then(|x| x.as_str()).map(|s| s.to_string());
+                match g("atlas") {
+                    Some(atlas) => Some(SpineMeta {
+                        id,
+                        atlas,
+                        folder: g("folder").unwrap_or_else(|| defaults.expand(&defaults.spine_folder, id, category)),
+                        skeleton: g("skeleton").unwrap_or_else(|| defaults.spine_skeleton.clone()),
+                        textures: Vec::new(),
+                    }),
+                    None => {
+                        log.push(format!("gallery_index.json: character {} has a spine entry without \"atlas\"", id));
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        if spine_meta.is_some() {
+            spine_count += 1;
+        }
+
+        // voices: explicit folder / false > audio.shared lists > default pattern (only if it exists)
+        let audio_folder = match c.get("audio") {
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(serde_json::Value::Bool(false)) => None,
+            _ => match shared.get(&id) {
+                Some(folder) => Some(folder.clone()),
+                None => {
+                    let own = defaults.expand(&defaults.audio, id, category);
+                    if audio_cfg.folder_path(base_dir, &own).is_dir() {
+                        Some(own)
+                    } else {
+                        None
+                    }
+                }
+            },
+        };
+        if audio_folder.is_some() {
+            audio_count += 1;
+        }
+
+        let name = text("name")
+            .or_else(|| art_folder.clone())
+            .unwrap_or_else(|| format!("Moe #{}", id));
+
+        let animations = match spine_meta {
+            Some(ref sm) => read_animation_names(base_dir, sm),
+            None => Vec::new(),
+        };
+        let art_info = match art_folder {
             Some(ref folder) => load_art_info(base_dir, folder, &mut log),
             None => ArtInfo::default(),
         };
@@ -446,19 +576,25 @@ pub fn load_characters(base_dir: &Path) -> (Vec<CharacterEntry>, Vec<String>) {
         entries.push(CharacterEntry {
             id,
             name,
-            tier_text,
-            spine_meta: s_meta,
-            art_folder: a_folder,
-            animations,
-            tier: ginfo.and_then(|gi| gi.tier),
-            rarity: ginfo.and_then(|gi| gi.rarity),
             category,
-            thumb_file: thm_map.get(&id).cloned(),
-            token_file: token_map.get(&id).cloned(),
+            spine_meta,
+            art_folder,
+            animations,
+            thumb_file,
+            token_file,
             art_info,
+            audio_folder,
         });
     }
 
-    log.push(format!("Total registered characters: {}", entries.len()));
-    (entries, log)
+    log.insert(
+        0,
+        format!(
+            "Loaded gallery_index.json: {} characters ({} with Spine, {} with voices)",
+            entries.len(),
+            spine_count,
+            audio_count
+        ),
+    );
+    Gallery { characters: entries, audio: audio_cfg, log, error: None }
 }

@@ -4,7 +4,7 @@
 //!   1. `<project folder>/ui_assets/<name>` on disk   (edit a picture, restart, done)
 //!   2. the copy embedded into the executable by `build.rs`  (works from any folder)
 //!
-//! It also finds the project folder (the one that holds `gamedata.json`, `ui_assets/`,
+//! It also finds the project folder (the one that holds `gallery_index.json`, `ui_assets/`,
 //! `moe_art2/` ...) even when the program is started from another working directory.
 
 #![allow(dead_code)]
@@ -50,6 +50,8 @@ pub const UI_ASSET_FILES: &[&str] = &[
     "bar_bg.png",
     "climax_bar.png",
     "cp_value_bg.png",
+    "icon-menu-music.png",
+    "btn_profile_2.png",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -71,11 +73,13 @@ pub fn load_bytes(base_dir: &Path, rel: &str) -> Option<(Vec<u8>, Source)> {
     embedded_bytes(rel).map(|b| (b.to_vec(), Source::Embedded))
 }
 
+/// The folder that holds gallery_index.json is certainly the project folder.
+fn has_gallery_index(dir: &Path) -> bool {
+    dir.join("gallery_index.json").is_file()
+}
+
 fn looks_like_project_root(dir: &Path) -> bool {
-    dir.join("gamedata.json").is_file()
-        || dir.join(UI_DIRNAME).is_dir()
-        || dir.join("moe_art2").is_dir()
-        || dir.join("spine_web").is_dir()
+    dir.join(UI_DIRNAME).is_dir() || dir.join("moe_art2").is_dir() || dir.join("spine_web").is_dir()
 }
 
 /// Finds the folder that contains the game data. Candidates, in order:
@@ -104,21 +108,26 @@ pub fn resolve_base_dir() -> (PathBuf, Vec<String>) {
     }
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
 
-    for c in &candidates {
-        if looks_like_project_root(c) {
-            log.push(format!("Project folder: {}", c.display()));
-            if let Some(ref w) = cwd {
-                if w != c {
-                    log.push(format!("(started from {}, so the project folder was searched for)", w.display()));
-                }
+    // 1st choice: a folder that contains gallery_index.json
+    // 2nd choice: a folder that looks like the project (ui_assets / moe_art2 / spine_web)
+    let ordered: Vec<&PathBuf> = candidates
+        .iter()
+        .filter(|c| has_gallery_index(c))
+        .chain(candidates.iter().filter(|c| !has_gallery_index(c) && looks_like_project_root(c)))
+        .collect();
+    if let Some(c) = ordered.into_iter().next() {
+        log.push(format!("Project folder: {}", c.display()));
+        if let Some(ref w) = cwd {
+            if w != c {
+                log.push(format!("(started from {}, so the project folder was searched for)", w.display()));
             }
-            return (c.clone(), log);
         }
+        return (c.clone(), log);
     }
 
     let fallback = cwd.unwrap_or_else(|| PathBuf::from("."));
     log.push(format!(
-        "WARNING: no project folder found (looked for gamedata.json / ui_assets / moe_art2). Using {}",
+        "WARNING: no project folder found (looked for gallery_index.json / ui_assets / moe_art2). Using {}",
         fallback.display()
     ));
     (fallback, log)

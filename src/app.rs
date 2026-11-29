@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use crate::assets;
 use crate::audio::{AudioManager, UiEvent};
 use crate::data::{
-    load_characters, resolve_index_path, roman_numeral, Category, CharacterEntry, Mode, ART_DIR,
+    load_gallery, resolve_index_path, roman_numeral, Category, CharacterEntry, Mode, ART_DIR,
     SPINE_DIR, THM_DIR, TOKEN_DIR,
 };
 use crate::spine::{SpineAtlas, SpineInstance, SpineSkeleton};
@@ -41,7 +41,9 @@ const SIDEBAR_MIN_W: f32 = 265.0;
 const SIDEBAR_MAX_W: f32 = 380.0;
 
 const THUMB_STAR_SIZE: f32 = 16.0;
-const ROMAN_FONT_SIZE: f32 = 24.0;
+const ROMAN_FONT_SIZE: f32 = 27.0;
+/// Thickness of the dark outline around the roman numeral (bolder look like the game).
+const ROMAN_OUTLINE: f32 = 2.3;
 const THUMB_ASPECT: f32 = 0.63; // width / height
 
 const LV_BTN_SIZE: f32 = 48.0;
@@ -128,11 +130,23 @@ fn setup_fonts(ctx: &egui::Context, base_dir: &Path) {
     ctx.set_fonts(fonts);
 }
 
-/// Thumbnail cards show the real tier / rarity from gamedata.json when true.
-/// When false every card shows the fixed values below (rank V, 3 stars).
-const SHOW_REAL_TIER_AND_STARS: bool = false;
+/// Every thumbnail card shows this rank (roman numeral) and this many stars.
 const DISPLAY_TIER: u64 = 5;
 const DISPLAY_STARS: u64 = 3;
+
+/// bg-moe-book.png placement, measured from the game screenshot:
+/// ~109% of the sidebar width, centred horizontally, anchored to the bottom.
+const BOOK_BG_WIDTH_FACTOR: f32 = 1.093;
+const BOOK_BG_BOTTOM_OVERHANG: f32 = 0.0145;
+
+/// Top buttons on the stage (height in px). Sprites: btn_profile_2.png / icon-menu-music.png
+const PROFILE_BTN_HEIGHT: f32 = 64.0;
+const MUSIC_BTN_HEIGHT: f32 = 54.0;
+
+/// "Profile" pop-up texts (change freely).
+const PROFILE_POPUP_TITLE: &str = "Profile";
+const PROFILE_POPUP_TEXT: &str = "This feature isn't available yet.\nComing soon!";
+const PROFILE_POPUP_OK: &str = "OK";
 
 /// Thumbnails decoded per frame (keeps scrolling smooth).
 const MAX_THUMB_LOADS_PER_FRAME: usize = 6;
@@ -312,6 +326,26 @@ fn contain_rect(outer: Rect, content: Vec2) -> Rect {
     Rect::from_center_size(outer.center(), size)
 }
 
+/// Heavy roman numeral like the game: thick dark outline, drop shadow, extra-bold white fill.
+fn paint_roman(painter: &egui::Painter, pos: Pos2, text: &str) {
+    let font = bold_font(ROMAN_FONT_SIZE);
+    let outline = rgb(0x5a0b3a);
+    painter.text(pos + Vec2::new(0.0, 2.5), Align2::LEFT_BOTTOM, text, font.clone(), Color32::from_black_alpha(160));
+    for i in 0..16 {
+        let a = i as f32 / 16.0 * std::f32::consts::TAU;
+        painter.text(
+            pos + Vec2::new(a.cos() * ROMAN_OUTLINE, a.sin() * ROMAN_OUTLINE),
+            Align2::LEFT_BOTTOM,
+            text,
+            font.clone(),
+            outline,
+        );
+    }
+    for (dx, dy) in [(-0.45, 0.0), (0.45, 0.0), (0.0, -0.45), (0.0, 0.0)] {
+        painter.text(pos + Vec2::new(dx, dy), Align2::LEFT_BOTTOM, text, font.clone(), Color32::WHITE);
+    }
+}
+
 fn text_outlined(
     painter: &egui::Painter,
     pos: Pos2,
@@ -408,8 +442,6 @@ const PANEL_SLICE: [f32; 4] = [12.0, 16.0, 12.0, 12.0];
 struct CardData {
     id: u64,
     name: String,
-    tier: Option<u64>,
-    rarity: u64,
     thumb_file: Option<String>,
 }
 
@@ -436,6 +468,10 @@ pub struct MoeGalleryApp {
     missing_assets: Vec<String>,
     /// files already reported as missing (so the log is not flooded)
     reported_missing: HashSet<String>,
+    /// time (egui seconds) the Profile pop-up was opened; None = closed
+    profile_popup_opened: Option<f64>,
+    /// set when gallery_index.json is missing / unusable (shown as an error box)
+    index_error: Option<String>,
     thumb_cache: HashMap<String, Option<LoadedTexture>>,
     art_cache: HashMap<String, Option<LoadedTexture>>,
     thumb_loads_this_frame: usize,
@@ -462,7 +498,9 @@ pub struct MoeGalleryApp {
 impl MoeGalleryApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let (base_dir, root_log) = assets::resolve_base_dir();
-        let (characters, mut load_log) = load_characters(&base_dir);
+        let gallery = load_gallery(&base_dir);
+        let characters = gallery.characters;
+        let mut load_log = gallery.log;
         for l in root_log.into_iter().rev() {
             load_log.insert(0, l);
         }
@@ -479,6 +517,8 @@ impl MoeGalleryApp {
             ui_cache: HashMap::new(),
             missing_assets: Vec::new(),
             reported_missing: HashSet::new(),
+            profile_popup_opened: None,
+            index_error: gallery.error,
             thumb_cache: HashMap::new(),
             art_cache: HashMap::new(),
             thumb_loads_this_frame: 0,
@@ -496,6 +536,8 @@ impl MoeGalleryApp {
         app.setup_theme(&cc.egui_ctx);
         app.preload_ui_assets(&cc.egui_ctx);
         app.log("Moe Gallery Native Client initialized.");
+        let (audio_base, audio_cfg) = (app.base_dir.clone(), gallery.audio);
+        app.audio.configure(audio_base, audio_cfg);
         app.audio.emit(UiEvent::AppStarted);
 
         // Start on the Event tab (like the prototype); fall back to whichever tab has characters.
@@ -612,8 +654,8 @@ impl MoeGalleryApp {
         None
     }
 
-    /// Thumbnail picture. `value` comes from thm_index.json: a bare file name, a path relative to
-    /// `thm/`, or a project-rooted path such as "/thm/Free/boss_001_thm.png".
+    /// Thumbnail picture. `value` comes from gallery_index.json: a path relative to the project
+    /// ("thm/Free/boss_001_thm.png"), with or without a leading slash, or a bare file name.
     fn thumb_tex(&mut self, ctx: &egui::Context, value: &str) -> Option<LoadedTexture> {
         let path = resolve_index_path(&self.base_dir, THM_DIR, value);
         let key = path.to_string_lossy().to_string();
@@ -630,7 +672,7 @@ impl MoeGalleryApp {
         loaded
     }
 
-    /// Token picture (token_index.json value, same path rules as thumbnails).
+    /// Token picture (gallery_index.json value, same path rules as thumbnails).
     fn token_tex(&mut self, ctx: &egui::Context, value: &str) -> Option<LoadedTexture> {
         let path = resolve_index_path(&self.base_dir, TOKEN_DIR, value);
         let key = path.to_string_lossy().to_string();
@@ -640,6 +682,11 @@ impl MoeGalleryApp {
         let loaded = self.load_file_tex(ctx, "token", &path);
         self.thumb_cache.insert(key, loaded.clone());
         loaded
+    }
+
+    /// Path relative to the project folder (shorter error boxes).
+    fn short_path(&self, p: &Path) -> String {
+        p.strip_prefix(&self.base_dir).unwrap_or(p).display().to_string().replace('\\', "/")
     }
 
     /// Reads + decodes one picture; a missing / broken file is logged once.
@@ -703,6 +750,8 @@ impl MoeGalleryApp {
             self.log(format!("Selected: {} (ID: {})", entry.name, id));
         }
         self.audio.emit(UiEvent::CharacterSelected { id });
+        let voice_folder = self.characters.iter().find(|c| c.id == id).and_then(|c| c.audio_folder.clone());
+        self.audio.set_character_voices(id, voice_folder.as_deref());
     }
 
     fn selected_entry(&self) -> Option<CharacterEntry> {
@@ -876,6 +925,7 @@ impl MoeGalleryApp {
     // -----------------------------------------------------------------------
 
     fn draw_sidebar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let modal = self.profile_popup_opened.is_some();
         let panel = ui.max_rect();
         // my-1.5 ml-1.5 (6px) rounded-xl, 2.5px white border
         let book = Rect::from_min_max(
@@ -887,11 +937,13 @@ impl MoeGalleryApp {
         painter.rect_filled(book.expand(2.5), 14.0, white_a(245));
         match self.ui_tex(ctx, "bg-moe-book.png") {
             Some(t) => {
-                // CSS: background-size: 130% auto; background-position: 73% 40%; no-repeat
-                let w = book.width() * 1.3;
-                let h = w * t.size.y / t.size.x.max(1.0);
-                let x = book.left() + (book.width() - w) * 0.73;
-                let y = book.top() + (book.height() - h) * 0.40;
+                // Measured from the game screenshot: ~109% of the sidebar width,
+                // centred horizontally and anchored to the bottom edge.
+                let aspect = t.size.y / t.size.x.max(1.0);
+                let w = (book.width() * BOOK_BG_WIDTH_FACTOR).max(book.height() / aspect);
+                let h = w * aspect;
+                let x = book.center().x - w / 2.0;
+                let y = book.bottom() + book.width() * BOOK_BG_BOTTOM_OVERHANG - h;
                 paint_image(
                     &painter.with_clip_rect(book),
                     &t,
@@ -941,7 +993,7 @@ impl MoeGalleryApp {
                         Some(t) => paint_image(&p, &t, icon_rect, Color32::WHITE),
                         None => paint_missing(&p, icon_rect, icon),
                     }
-                    if resp.clicked() && self.filter != cat {
+                    if resp.clicked() && !modal && self.filter != cat {
                         self.filter = cat;
                         self.audio.emit(UiEvent::GalleryTabChanged);
                     }
@@ -949,7 +1001,6 @@ impl MoeGalleryApp {
             });
 
             // ---- collection counter ----
-            let total = self.characters.len();
             let in_tab = self.characters.iter().filter(|c| c.category == self.filter).count();
             let (brect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 6.0, 32.0), Sense::hover());
             let bp = ui.painter_at(brect);
@@ -962,7 +1013,7 @@ impl MoeGalleryApp {
             let shadow = Color32::from_rgba_premultiplied(60, 0, 30, 217);
             for (txt, pos, anchor, size) in [
                 ("Collection :".to_string(), Pos2::new(brect.left() + 12.0, brect.center().y), Align2::LEFT_CENTER, 13.0),
-                (format!("{} / {}", in_tab, total), Pos2::new(brect.right() - 12.0, brect.center().y), Align2::RIGHT_CENTER, 14.0),
+                (format!("{} / {}", in_tab, in_tab), Pos2::new(brect.right() - 12.0, brect.center().y), Align2::RIGHT_CENTER, 14.0),
             ] {
                 bp.text(pos + Vec2::new(0.0, 1.0), anchor, &txt, bold_font(size), shadow);
                 bp.text(pos, anchor, &txt, bold_font(size), Color32::WHITE);
@@ -976,8 +1027,6 @@ impl MoeGalleryApp {
                 .map(|c| CardData {
                     id: c.id,
                     name: c.name.clone(),
-                    tier: c.tier,
-                    rarity: c.rarity.unwrap_or(1).clamp(1, 5),
                     thumb_file: c.thumb_file.clone(),
                 })
                 .collect();
@@ -995,7 +1044,7 @@ impl MoeGalleryApp {
                         ui.horizontal(|ui| {
                             for card in cards.iter().skip(row * 3).take(3) {
                                 let selected = self.selected_id == Some(card.id);
-                                if self.draw_card(ui, ctx, card, Vec2::new(card_w, card_h), selected) {
+                                if self.draw_card(ui, ctx, card, Vec2::new(card_w, card_h), selected) && !modal {
                                     self.select_character(card.id);
                                 }
                             }
@@ -1039,10 +1088,10 @@ impl MoeGalleryApp {
         match thumb {
             Some(t) => paint_image_cover_top(&painter.with_clip_rect(inner), &t, inner),
             None => {
-                let what = card
-                    .thumb_file
-                    .clone()
-                    .unwrap_or_else(|| format!("no thumbnail for id {}", card.id));
+                let what = match card.thumb_file {
+                    Some(ref f) => self.short_path(&resolve_index_path(&self.base_dir, THM_DIR, f)),
+                    None => format!("no thumbnail listed for id {}", card.id),
+                };
                 paint_missing(&painter, inner, &what);
             }
         }
@@ -1055,32 +1104,11 @@ impl MoeGalleryApp {
             }
         }
 
-        // z20: roman numeral (tier) + stars (rarity)
-        let tier_shown = if SHOW_REAL_TIER_AND_STARS { card.tier } else { Some(DISPLAY_TIER) };
-        if let Some(tier) = tier_shown {
-            let rp = Pos2::new(rect.left() + 6.0, rect.bottom() - 2.0);
-            painter.text(
-                rp + Vec2::new(0.0, 2.0),
-                Align2::LEFT_BOTTOM,
-                roman_numeral(tier),
-                bold_font(ROMAN_FONT_SIZE),
-                Color32::from_black_alpha(150),
-            );
-            text_outlined(
-                &painter,
-                Pos2::new(rect.left() + 6.0, rect.bottom() - 2.0),
-                Align2::LEFT_BOTTOM,
-                &roman_numeral(tier),
-                FontId::proportional(ROMAN_FONT_SIZE),
-                Color32::WHITE,
-                rgb(0x7c1147),
-                1.5,
-            );
-        }
+        // z20: roman numeral + stars
+        paint_roman(&painter, Pos2::new(rect.left() + 6.0, rect.bottom() - 1.0), &roman_numeral(DISPLAY_TIER));
         let star_tex = self.ui_tex(ctx, "gallery_thm_star_on.png");
         let mut x = rect.right() - 6.0 - THUMB_STAR_SIZE;
-        let stars_shown = if SHOW_REAL_TIER_AND_STARS { card.rarity } else { DISPLAY_STARS };
-        for _ in 0..stars_shown {
+        for _ in 0..DISPLAY_STARS {
             let r = Rect::from_min_size(
                 Pos2::new(x, rect.bottom() - 4.0 - THUMB_STAR_SIZE),
                 Vec2::splat(THUMB_STAR_SIZE),
@@ -1104,11 +1132,12 @@ impl MoeGalleryApp {
         let entry = self.selected_entry();
 
         // --- stage interaction (pan / zoom / click) ---
+        let modal = self.profile_popup_opened.is_some();
         let resp = ui.interact(stage, Id::new("stage_area"), Sense::click_and_drag());
-        if resp.dragged() {
+        if resp.dragged() && !modal {
             self.cam_offset += resp.drag_delta();
         }
-        if resp.hovered() {
+        if resp.hovered() && !modal {
             let (smooth, raw, pinch) = ctx.input(|i| (i.smooth_scroll_delta.y, i.raw_scroll_delta.y, i.zoom_delta()));
             let scroll = if smooth.abs() > 0.001 { smooth } else { raw };
             if scroll.abs() > 0.001 {
@@ -1159,8 +1188,10 @@ impl MoeGalleryApp {
         self.draw_left_strip(ui, ctx, stage, entry.as_ref());
         self.draw_right_strip(ui, ctx, stage, entry.as_ref());
         self.draw_hud(ui, ctx, stage, entry.as_ref());
+        self.draw_top_buttons(ui, ctx, stage);
         self.draw_toast(ui, stage);
         self.draw_asset_warning(ui, stage);
+        self.draw_index_error(ui, stage);
     }
 
     fn draw_art(
@@ -1176,7 +1207,7 @@ impl MoeGalleryApp {
         let folder = match entry.art_folder {
             Some(ref f) => f.clone(),
             None => {
-                paint_missing(&painter, rig.shrink(rig.width() * 0.2), "no art folder in art_index.json");
+                paint_missing(&painter, rig.shrink(rig.width() * 0.2), "no art listed for this character");
                 return;
             }
         };
@@ -1233,7 +1264,7 @@ impl MoeGalleryApp {
         );
 
         // click on the picture (ignore transparent pixels)
-        if stage_resp.clicked() {
+        if stage_resp.clicked() && self.profile_popup_opened.is_none() {
             if let Some(pos) = stage_resp.interact_pointer_pos() {
                 if draw_rect.contains(pos) {
                     let u = (pos.x - draw_rect.left()) / draw_rect.width();
@@ -1249,7 +1280,7 @@ impl MoeGalleryApp {
                     if opaque && click.is_some() {
                         self.click_until = Some(Instant::now() + CLICK_FLASH);
                         ctx.request_repaint();
-                        self.audio.emit(UiEvent::ArtClicked { id: entry.id, level });
+                        self.audio.art_clicked(entry.id, level);
                     }
                 }
             }
@@ -1286,7 +1317,7 @@ impl MoeGalleryApp {
             Some(t) => paint_image(&painter, &t, contain_rect(rect, t.size), tint),
             None => paint_missing(&painter, rect, file),
         }
-        enabled && resp.clicked()
+        enabled && resp.clicked() && self.profile_popup_opened.is_none()
     }
 
     // -----------------------------------------------------------------------
@@ -1327,7 +1358,10 @@ impl MoeGalleryApp {
         match token_tex {
             Some(t) => paint_image(&painter, &t, contain_rect(token_rect, t.size), Color32::WHITE),
             None => {
-                let what = token_value.unwrap_or_else(|| "no token".to_string());
+                let what = match token_value {
+                    Some(ref f) => self.short_path(&resolve_index_path(&self.base_dir, TOKEN_DIR, f)),
+                    None => "no token listed".to_string(),
+                };
                 paint_missing(&painter, token_rect, &what);
             }
         }
@@ -1395,7 +1429,8 @@ impl MoeGalleryApp {
             resp.clicked()
         };
 
-        if zoom_btn(ui, &painter, "zoom_plus", Pos2::new(cx, y + small / 2.0), "+") {
+        let modal = self.profile_popup_opened.is_some();
+        if zoom_btn(ui, &painter, "zoom_plus", Pos2::new(cx, y + small / 2.0), "+") && !modal {
             self.adjust_zoom(1.15);
         }
         y += small + 4.0;
@@ -1404,7 +1439,7 @@ impl MoeGalleryApp {
         let track = Rect::from_min_size(Pos2::new(cx - 4.0, y), Vec2::new(8.0, track_h));
         let track_hit = track.expand2(Vec2::new(8.0, 6.0));
         let track_resp = ui.interact(track_hit, Id::new("zoom_track"), Sense::click_and_drag());
-        if track_resp.dragged() || track_resp.clicked() {
+        if (track_resp.dragged() || track_resp.clicked()) && !modal {
             if let Some(p) = track_resp.interact_pointer_pos() {
                 let ratio = 1.0 - ((p.y - track.top()) / track.height()).clamp(0.0, 1.0);
                 self.cam_zoom = SLIDER_ZOOM_MIN + ratio * (SLIDER_ZOOM_MAX - SLIDER_ZOOM_MIN);
@@ -1426,7 +1461,7 @@ impl MoeGalleryApp {
         painter.circle_filled(thumb_c, 6.0, rgb(0xff3d9e));
         y += track_h + 4.0;
 
-        if zoom_btn(ui, &painter, "zoom_minus", Pos2::new(cx, y + small / 2.0), "−") {
+        if zoom_btn(ui, &painter, "zoom_minus", Pos2::new(cx, y + small / 2.0), "−") && !modal {
             self.adjust_zoom(1.0 / 1.15);
         }
         y += small + 4.0;
@@ -1438,7 +1473,7 @@ impl MoeGalleryApp {
         let (g1, g2) = if def_resp.hovered() { (rgb(0x80e854), rgb(0x4cae26)) } else { (rgb(0x6fd943), rgb(0x419e1e)) };
         paint_gradient_rounded(&painter, def_rect, 11.0, g1, g2);
         text_bold(&painter, def_rect.center(), Align2::CENTER_CENTER, "Default", FontId::proportional(10.0), Color32::WHITE);
-        if def_resp.clicked() {
+        if def_resp.clicked() && !modal {
             self.reset_camera();
             self.show_toast("Camera reset to Default");
             self.audio.emit(UiEvent::CameraReset);
@@ -1626,6 +1661,164 @@ impl MoeGalleryApp {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Top buttons: Profile (top-left) and Music (top-right)
+    // -----------------------------------------------------------------------
+
+    fn toggle_music(&mut self) {
+        let muted = self.audio.toggle_muted();
+        self.show_toast(if muted { "Music off" } else { "Music on" });
+    }
+
+    /// A sprite button that grows slightly on hover and shrinks when pressed.
+    /// Returns (clicked, rect_drawn).
+    fn top_icon_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        id: &str,
+        center: Pos2,
+        height: f32,
+        file: &str,
+    ) -> (bool, Rect) {
+        let tex = self.ui_tex(ctx, file);
+        let aspect = tex.as_ref().map_or(1.0, |t| t.size.x / t.size.y.max(1.0));
+        let hit = Rect::from_center_size(center, Vec2::new(height * aspect, height));
+        let enabled = self.profile_popup_opened.is_none();
+        let resp = ui.interact(hit, Id::new(id), if enabled { Sense::click() } else { Sense::hover() });
+        let scale = if resp.is_pointer_button_down_on() && enabled {
+            0.95
+        } else if resp.hovered() && enabled {
+            1.07
+        } else {
+            1.0
+        };
+        let rect = Rect::from_center_size(center, hit.size() * scale);
+        let painter = ui.painter().clone();
+        match tex {
+            Some(t) => paint_image(&painter, &t, rect, Color32::WHITE),
+            None => paint_missing(&painter, rect, file),
+        }
+        (enabled && resp.clicked(), rect)
+    }
+
+    fn draw_top_buttons(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, stage: Rect) {
+        let top_y = stage.top() + 44.0;
+
+        // PROFILE (top-left of the stage)
+        let center = Pos2::new(stage.left() + 66.0, top_y);
+        let (clicked, _) = self.top_icon_button(ui, ctx, "btn_profile", center, PROFILE_BTN_HEIGHT, "btn_profile_2.png");
+        if clicked {
+            self.profile_popup_opened = Some(ctx.input(|i| i.time));
+        }
+
+        // MUSIC (top-right of the stage): normal icon, red cross when muted
+        let center = Pos2::new(stage.right() - 40.0, top_y);
+        let (clicked, rect) = self.top_icon_button(ui, ctx, "btn_music", center, MUSIC_BTN_HEIGHT, "icon-menu-music.png");
+        if self.audio.is_muted() {
+            let painter = ui.painter().clone();
+            let a = Pos2::new(rect.left() + 2.0, rect.top() + 4.0);
+            let b = Pos2::new(rect.right() - 2.0, rect.bottom() - 4.0);
+            painter.line_segment([a, b], egui::Stroke::new(8.0_f32, Color32::from_black_alpha(150)));
+            painter.line_segment([a, b], egui::Stroke::new(5.0_f32, rgb(0xff2a2a)));
+        }
+        if clicked {
+            self.toggle_music();
+        }
+    }
+
+    /// "Coming soon" pop-up for the Profile button. Drawn on the foreground layer; closes with
+    /// the OK button, a click outside the box, or Esc.
+    fn draw_profile_popup(&mut self, ctx: &egui::Context) {
+        let opened = match self.profile_popup_opened {
+            Some(t) => t,
+            None => return,
+        };
+        let screen = ctx.screen_rect();
+        let layer = egui::LayerId::new(egui::Order::Foreground, Id::new("profile_popup_layer"));
+        let painter = ctx.layer_painter(layer);
+
+        painter.rect_filled(screen, 0.0, Color32::from_black_alpha(140));
+
+        let panel = Rect::from_center_size(screen.center(), Vec2::new(360.0, 190.0));
+        match self.ui_tex(ctx, "bottom_panel_bg.png") {
+            Some(t) => paint_nine_slice(&painter, &t, panel, PANEL_SLICE, Color32::WHITE),
+            None => paint_missing(&painter, panel, "bottom_panel_bg.png"),
+        }
+
+        text_outlined(
+            &painter,
+            Pos2::new(panel.center().x, panel.top() + 38.0),
+            Align2::CENTER_CENTER,
+            PROFILE_POPUP_TITLE,
+            FontId::proportional(24.0),
+            Color32::WHITE,
+            rgb(0x7c1147),
+            1.5,
+        );
+        painter.text(
+            Pos2::new(panel.center().x, panel.center().y + 2.0),
+            Align2::CENTER_CENTER,
+            PROFILE_POPUP_TEXT,
+            FontId::proportional(15.0),
+            rgb(0x4a1030),
+        );
+
+        let ok_rect = Rect::from_center_size(Pos2::new(panel.center().x, panel.bottom() - 36.0), Vec2::new(120.0, 40.0));
+        let (pointer, clicked, esc, now) = ctx.input(|i| {
+            (i.pointer.interact_pos(), i.pointer.primary_clicked(), i.key_pressed(egui::Key::Escape), i.time)
+        });
+        let hover = pointer.map_or(false, |p| ok_rect.contains(p));
+        let tint = if hover { Color32::WHITE } else { Color32::from_gray(225) };
+        match self.ui_tex_any(ctx, &["btn_MoetanGroup_2.png", "btn_MoetanGroup.png"]) {
+            Some(t) => paint_image(&painter, &t, ok_rect, tint),
+            None => paint_missing(&painter, ok_rect, "btn_MoetanGroup.png"),
+        }
+        text_outlined(
+            &painter,
+            ok_rect.center(),
+            Align2::CENTER_CENTER,
+            PROFILE_POPUP_OK,
+            FontId::proportional(17.0),
+            Color32::WHITE,
+            rgb(0x5f0030),
+            1.2,
+        );
+        ctx.request_repaint();
+
+        // ignore the very click that opened it
+        if now - opened > 0.15 {
+            let outside = pointer.map_or(false, |p| !panel.contains(p));
+            if esc || (clicked && (hover || outside)) {
+                self.profile_popup_opened = None;
+            }
+        }
+    }
+
+    /// Big error box when gallery_index.json is missing or invalid (nothing else can be shown).
+    fn draw_index_error(&self, ui: &mut egui::Ui, stage: Rect) {
+        let msg = match self.index_error {
+            Some(ref m) => m.clone(),
+            None => return,
+        };
+        let painter = ui.painter().clone();
+        let w = (stage.width() - 80.0).clamp(300.0, 720.0);
+        let galley = painter.layout(msg, FontId::proportional(14.0), Color32::WHITE, w - 40.0);
+        let size = Vec2::new(w, galley.size().y + 72.0);
+        let rect = Rect::from_center_size(stage.center(), size);
+        painter.rect_filled(rect.expand(2.0), 8.0, Color32::from_rgb(0xff, 0x5a, 0x5a));
+        painter.rect_filled(rect, 8.0, Color32::from_rgb(0x7a, 0x0b, 0x16));
+        text_bold(
+            &painter,
+            Pos2::new(rect.center().x, rect.top() + 26.0),
+            Align2::CENTER_CENTER,
+            "CANNOT LOAD gallery_index.json",
+            FontId::proportional(16.0),
+            Color32::WHITE,
+        );
+        painter.galley(rect.min + Vec2::new(20.0, 52.0), galley, Color32::WHITE);
+    }
+
     /// Small note at the top of the stage while UI sprites are missing (so it is obvious why the
     /// fallback shapes are shown, and exactly which files and folder to fix).
     fn draw_asset_warning(&self, ui: &mut egui::Ui, stage: Rect) {
@@ -1682,6 +1875,9 @@ impl MoeGalleryApp {
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         use egui::Key;
+        if self.profile_popup_opened.is_some() {
+            return; // the pop-up handles Esc itself
+        }
         let (levels, anims, reset, log) = ctx.input(|i| {
             let mut lv = None;
             for (k, n) in [(Key::Num1, 1), (Key::Num2, 2), (Key::Num3, 3), (Key::Num4, 4), (Key::Num5, 5)] {
@@ -1697,6 +1893,9 @@ impl MoeGalleryApp {
             }
             (lv, an, i.key_pressed(Key::R), i.key_pressed(Key::F12))
         });
+        if ctx.input(|i| i.key_pressed(Key::M)) {
+            self.toggle_music();
+        }
         if let Some(lv) = levels {
             let ok = self
                 .selected_entry()
@@ -1767,5 +1966,7 @@ impl eframe::App for MoeGalleryApp {
             .show(ctx, |ui| {
                 self.draw_stage(ui, ctx);
             });
+
+        self.draw_profile_popup(ctx);
     }
 }

@@ -2,6 +2,7 @@ mod app;
 mod assets;
 mod audio;
 mod data;
+mod indexcheck;
 mod server;
 mod spine;
 
@@ -12,8 +13,30 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
+/// Prints without panicking when the output pipe is closed (e.g. `... | head`).
+fn say(text: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{}", text);
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+
+    // -----------------------------------------------------------------------
+    // Index check:  --check-index  (see indexcheck.rs)
+    // -----------------------------------------------------------------------
+    if args.iter().any(|a| a == "--check-index") {
+        let (base, root_log) = assets::resolve_base_dir();
+        for l in &root_log {
+            say(l);
+        }
+        let (report, code) = indexcheck::check_index(&base);
+        say(&report);
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return Ok(());
+    }
 
     // -----------------------------------------------------------------------
     // Mode B: Embedded server + Chromium app window (only with --server / --web)
