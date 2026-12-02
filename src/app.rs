@@ -1539,13 +1539,13 @@ impl MoeGalleryApp {
         );
         let painter = ui.painter().clone();
 
-        // ---- panel: your bottom_panel_bg.png (9-slice) ----
+        // ---- panel: bottom_panel_bg.png (9-slice) ----
         match self.ui_tex(ctx, "bottom_panel_bg.png") {
             Some(t) => paint_nine_slice(&painter, &t, hud, PANEL_SLICE, Color32::WHITE),
             None => paint_missing(&painter, hud, "bottom_panel_bg.png"),
         }
 
-        // ---- left column: heart + CP pill ----
+        // ---- left column: heart + CP pill (untouched) ----
         let col_center_x = hud.left() + 8.0 + (112.0 - 8.0) / 2.0;
         let pill = Rect::from_center_size(
             Pos2::new(col_center_x, hud.bottom() - 6.0 - 10.0),
@@ -1559,7 +1559,6 @@ impl MoeGalleryApp {
             Some(t) => paint_image(&painter, &t, contain_rect(heart, t.size), Color32::WHITE),
             None => paint_missing(&painter, heart, "cp_bar.png"),
         }
-        // CP value pill: your cp_value_bg.png
         match self.ui_tex(ctx, "cp_value_bg.png") {
             Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 8.0, pill, Color32::WHITE),
             None => paint_missing(&painter, pill, "cp_value_bg.png"),
@@ -1575,16 +1574,19 @@ impl MoeGalleryApp {
             0.6,
         );
 
-        // ---- right column: three capsule rows ----
+        // ---- right column: three capsule rows (bar_bg.png narrowed in Y only) ----
         let left = hud.left() + 112.0 + 4.0;
         let right = hud.right() - 10.0;
-        let row = |y0: f32, h: f32| Rect::from_min_max(Pos2::new(left, hud.top() + y0), Pos2::new(right, hud.top() + y0 + h));
+        let row = |y0: f32, h: f32| {
+            Rect::from_min_max(Pos2::new(left, hud.top() + y0), Pos2::new(right, hud.top() + y0 + h))
+        };
 
-        // Row 1: name capsule (bar_bg.png, top capsule)
+        // Row 1: name capsule
         let name_rect = row(6.0, 28.0);
+        let name_bg = name_rect.shrink2(Vec2::new(0.0, 3.0));
         match self.ui_tex(ctx, "bar_bg.png") {
-            Some(t) => paint_hslice(&painter, &t, BAR_BG_NAME, 12.0, name_rect, Color32::WHITE),
-            None => paint_missing(&painter, name_rect, "bar_bg.png"),
+            Some(t) => paint_hslice(&painter, &t, BAR_BG_NAME, 12.0, name_bg, Color32::WHITE),
+            None => paint_missing(&painter, name_bg, "bar_bg.png"),
         }
         let name = entry.map(|e| e.name.as_str()).unwrap_or("");
         text_bold(
@@ -1596,16 +1598,16 @@ impl MoeGalleryApp {
             rgb(0x1f0d16),
         );
 
-        // Row 2: climax bar (static, full): bar_bg.png middle capsule + climax_bar.png fill
+        // Row 2: climax bar
         let climax = row(39.0, 18.0);
+        let climax_bg = climax.shrink2(Vec2::new(0.0, 2.5));
         match self.ui_tex(ctx, "bar_bg.png") {
-            Some(t) => paint_hslice(&painter, &t, BAR_BG_CLIMAX, 7.0, climax, Color32::WHITE),
-            None => paint_missing(&painter, climax, "bar_bg.png"),
+            Some(t) => paint_hslice(&painter, &t, BAR_BG_CLIMAX, 6.0, climax_bg, Color32::WHITE),
+            None => paint_missing(&painter, climax_bg, "bar_bg.png"),
         }
-        let c_inset = 2.0 * climax.height() / BAR_BG_CLIMAX[3];
-        let climax_fill = climax.shrink(c_inset);
+        let climax_fill = climax.shrink2(Vec2::splat(2.0));
         match self.ui_tex(ctx, "climax_bar.png") {
-            Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 4.0, climax_fill, Color32::WHITE),
+            Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 5.0, climax_fill, Color32::WHITE),
             None => paint_missing(&painter, climax_fill, "climax_bar.png"),
         }
         text_outlined(
@@ -1619,16 +1621,16 @@ impl MoeGalleryApp {
             1.0,
         );
 
-        // Row 3: intimacy exp bar (static, full): bar_bg.png bottom capsule + fill + MAX stamp
+        // Row 3: intimacy exp bar + MAX stamp
         let exp = row(62.0, 20.0);
+        let exp_bg = exp.shrink2(Vec2::new(0.0, 3.0));
         match self.ui_tex(ctx, "bar_bg.png") {
-            Some(t) => paint_hslice(&painter, &t, BAR_BG_EXP, 10.0, exp, Color32::WHITE),
-            None => paint_missing(&painter, exp, "bar_bg.png"),
+            Some(t) => paint_hslice(&painter, &t, BAR_BG_EXP, 9.0, exp_bg, Color32::WHITE),
+            None => paint_missing(&painter, exp_bg, "bar_bg.png"),
         }
-        let e_inset = 1.5 * exp.height() / BAR_BG_EXP[3];
-        let exp_fill = exp.shrink(e_inset);
+        let exp_fill = exp.shrink2(Vec2::splat(1.5));
         match self.ui_tex(ctx, "cp_value_bg.png") {
-            Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 8.0, exp_fill, Color32::WHITE),
+            Some(t) => paint_hslice(&painter, &t, [0.0, 0.0, t.size.x, t.size.y], 6.0, exp_fill, Color32::WHITE),
             None => paint_missing(&painter, exp_fill, "cp_value_bg.png"),
         }
         text_outlined(
@@ -1641,6 +1643,7 @@ impl MoeGalleryApp {
             rgb(0x3a0922),
             1.0,
         );
+
         let stamp_h = 28.0;
         match self.ui_tex(ctx, "IntimacyExp_bar_max.png") {
             Some(t) => {
