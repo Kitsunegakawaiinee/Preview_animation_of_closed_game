@@ -11,11 +11,11 @@
   },
   "audio": {
     "dir": "audio_asset",
-    "extensions": ["ogg", "mp3", "wav", "flac", "m4a"],
+    "extensions": ["mp3"],
     "bg": "vo_bg",
     "click_groups": ["f", "l", "m", "s"],
     "shared": {
-      "common_1": [],
+      "common_1": [101, 103, 104],
       "common_2": [],
       "common_3": []
     }

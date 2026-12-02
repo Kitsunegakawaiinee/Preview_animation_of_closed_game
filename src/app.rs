@@ -1126,7 +1126,6 @@ impl MoeGalleryApp {
     // -----------------------------------------------------------------------
     // Stage (art / spine) + overlays
     // -----------------------------------------------------------------------
-
     fn draw_stage(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let stage = ui.max_rect();
         let entry = self.selected_entry();
@@ -1162,6 +1161,9 @@ impl MoeGalleryApp {
             match self.mode {
                 Mode::Art => self.draw_art(ui, ctx, &resp, stage, rig, entry),
                 Mode::Spine => {
+                    if resp.clicked() && !modal {
+                        self.audio.play_random_click();
+                    }
                     if let Some(ref inst) = self.spine_instance {
                         inst.render_fit(ui, rig, stage, self.cam_zoom, self.cam_offset);
                     } else {
