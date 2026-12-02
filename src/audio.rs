@@ -430,7 +430,7 @@ impl AudioManager {
                 self.set_extra_mode(false);
             }
             UiEvent::AnimationSelected { slot, name, .. } => {
-                let is_extra = slot == 1 || name.to_ascii_lowercase().contains("extra");
+                let is_extra = slot >= 1 || name.to_ascii_lowercase().contains("extra");
                 self.set_extra_mode(is_extra);
             }
             UiEvent::AppStarted

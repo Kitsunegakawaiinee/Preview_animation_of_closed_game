@@ -833,6 +833,9 @@ impl MoeGalleryApp {
             }
         };
 
+        // Atlas files often omit `pma: true` even when textures are premultiplied.
+        let has_pma = true;
+
         let mut textures = HashMap::new();
         for page in &atlas.pages {
             let tex_path = folder_path.join(&page.name);
@@ -840,12 +843,10 @@ impl MoeGalleryApp {
                 let size = [img.width() as usize, img.height() as usize];
                 let rgba = img.to_rgba8();
                 let pixels = rgba.into_raw();
-                // Spine atlases are often exported with premultiplied alpha; uploading those
-                // through from_rgba_unmultiplied premultiplies twice (gray/dark edges).
                 let color_image = crate::spine::atlas_page_color_image(
                     size,
                     &pixels,
-                    crate::spine::atlas_text_has_pma(&atlas_str),
+                    has_pma,
                 );
                 let handle = ctx.load_texture(
                     format!("{}_{}", sm.folder, page.name),
@@ -855,6 +856,14 @@ impl MoeGalleryApp {
                 textures.insert(page.name.clone(), handle);
             }
         }
+
+        self.log(format!(
+            "Loaded Spine [{}] ({}): {} page(s), has_pma={}",
+            entry.name,
+            sm.folder,
+            textures.len(),
+            has_pma
+        ));
 
         let instance = SpineInstance::new(skeleton, atlas, textures);
         self.active_spine_id = Some(entry.id);
